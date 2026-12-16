@@ -7,6 +7,8 @@ import type {
   Channel,
   ChannelRuntimeStatus,
   GatewaySettings,
+  ProbedAudioTrack,
+  ProbedSubtitleTrack,
   ProbeResult,
   SourceType,
   StreamState,
@@ -26,6 +28,10 @@ interface HlsWorker {
   stopping: boolean;
   restartTimer: NodeJS.Timeout | null;
   restartAttempts: number;
+  multiAudio: boolean;
+  audioTracks: ProbedAudioTrack[];
+  captionsSignaled: boolean;
+  startingPromise: Promise<void> | null;
 }
 
 interface TsWorker {
@@ -36,6 +42,71 @@ interface TsWorker {
   lastAccessAt: number;
   lastError: string | null;
   stopping: boolean;
+}
+
+interface FfprobeStream {
+  codec_type?: string;
+  codec_name?: string;
+  width?: number;
+  height?: number;
+  channels?: number;
+  field_order?: string;
+  bit_rate?: string;
+  closed_captions?: number;
+  tags?: Record<string, string>;
+  disposition?: Record<string, number>;
+}
+
+const ISO3_TO_ISO1: Record<string, string> = {
+  eng: 'en',
+  spa: 'es',
+  fra: 'fr',
+  fre: 'fr',
+  por: 'pt',
+  deu: 'de',
+  ger: 'de',
+  ita: 'it',
+  hat: 'ht',
+  cre: 'ht',
+  zho: 'zh',
+  chi: 'zh',
+  jpn: 'ja',
+  kor: 'ko',
+  ara: 'ar',
+  rus: 'ru',
+  vie: 'vi',
+};
+
+function toHlsLang(raw?: string): string {
+  const clean = (raw || '').trim().toLowerCase();
+  if (!clean || clean === 'und') return 'en';
+  if (ISO3_TO_ISO1[clean]) return ISO3_TO_ISO1[clean];
+  return clean.slice(0, 3);
+}
+
+function escapeHlsQuoted(value: string): string {
+  return value.replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim();
+}
+
+function detectAudioDescription(
+  stream: FfprobeStream,
+  audioIndex: number,
+  overrideIndex: number | null
+): boolean {
+  if (overrideIndex !== null && overrideIndex === audioIndex) return true;
+  const disp = stream.disposition || {};
+  if (disp.visual_impaired === 1 || disp.descriptions === 1) return true;
+  const title = `${stream.tags?.title || ''} ${stream.tags?.handler_name || ''} ${stream.tags?.comment || ''}`;
+  if (/\b(ad|adp|dvs|audio\s*desc|descrip|visual|narra|vi)\b/i.test(title)) return true;
+  return false;
+}
+
+function defaultAudioTrackTitle(track: ProbedAudioTrack): string {
+  if (track.title) return track.title;
+  const langUpper = track.language.toUpperCase();
+  if (track.isAudioDescription) return `${langUpper} Audio Description (AD)`;
+  if (track.audioIndex === 0) return `${langUpper} Main Audio`;
+  return `${langUpper} Audio ${track.audioIndex + 1}`;
 }
 
 export class StreamManager {
@@ -105,27 +176,10 @@ export class StreamManager {
     return 'http';
   }
 
-  private prepareInputArgs(channel: Channel, settings: GatewaySettings): { inputArgs: string[]; forceTranscode: boolean } {
+  private buildInputUrl(channel: Channel, settings: GatewaySettings): string {
     const srcType = this.detectSourceType(channel);
-
-    if (srcType === 'testsrc') {
-      // Built-in synthetic broadcast test pattern (SMPTE color bars + 440Hz tone)
-      // Useful for verifying Apple TV, Roku, and Android TV players before headend hardware arrives.
-      return {
-        inputArgs: [
-          '-re',
-          '-f', 'lavfi', '-i', 'smptebars=size=1280x720:rate=30',
-          '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
-        ],
-        forceTranscode: true,
-      };
-    }
-
     let url = channel.sourceUrl.trim();
-    const args: string[] = [];
-
     if (srcType === 'udp' || srcType === 'rtp') {
-      // Tune FFmpeg UDP/RTP multicast socket options for commercial headend streams
       const params: string[] = [];
       if (!url.includes('fifo_size=')) params.push('fifo_size=5000000');
       if (!url.includes('overrun_nonfatal=')) params.push('overrun_nonfatal=1');
@@ -136,6 +190,34 @@ export class StreamManager {
       if (params.length > 0) {
         url += (url.includes('?') ? '&' : '?') + params.join('&');
       }
+    }
+    return url;
+  }
+
+  private prepareInputArgs(channel: Channel, settings: GatewaySettings): { inputArgs: string[]; forceTranscode: boolean } {
+    const srcType = this.detectSourceType(channel);
+
+    if (srcType === 'testsrc') {
+      // Built-in synthetic broadcast test pattern:
+      // 720p SMPTE color bars + Main Audio (440Hz) + Audio Description track (660Hz when AD passthrough enabled)
+      const args = [
+        '-re',
+        '-f', 'lavfi', '-i', 'smptebars=size=1280x720:rate=30',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+      ];
+      if (channel.preserveAudioDescription) {
+        args.push('-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000');
+      }
+      return {
+        inputArgs: args,
+        forceTranscode: true,
+      };
+    }
+
+    const url = this.buildInputUrl(channel, settings);
+    const args: string[] = [];
+
+    if (srcType === 'udp' || srcType === 'rtp') {
       args.push('-fflags', '+genpts+discardcorrupt');
       args.push('-i', url);
     } else if (srcType === 'rtsp') {
@@ -143,7 +225,6 @@ export class StreamManager {
       args.push('-fflags', '+genpts');
       args.push('-i', url);
     } else {
-      // HTTP / HLS
       args.push(
         '-reconnect', '1',
         '-reconnect_streamed', '1',
@@ -156,18 +237,157 @@ export class StreamManager {
     return { inputArgs: args, forceTranscode: false };
   }
 
-  private buildCodecArgs(channel: Channel, settings: GatewaySettings, forceTranscode: boolean): string[] {
-    const profile: TranscodeProfile = forceTranscode && channel.profile === 'remux'
-      ? 'transcode-h264'
-      : channel.profile;
+  /**
+   * Fast FFprobe lookup of audio/subtitle tracks so HLS can split multi-audio (AD/SAP) cleanly.
+   */
+  private async probeTracksFast(channel: Channel, settings: GatewaySettings): Promise<{
+    audioTracks: ProbedAudioTrack[];
+    hasClosedCaptions: boolean;
+  }> {
+    const srcType = this.detectSourceType(channel);
+    if (srcType === 'testsrc') {
+      const tracks: ProbedAudioTrack[] = [
+        {
+          audioIndex: 0,
+          codec: 'aac',
+          channels: 2,
+          language: 'eng',
+          title: 'English (Main Audio)',
+          isDefault: true,
+          isAudioDescription: false,
+          isHearingImpaired: false,
+        },
+      ];
+      if (channel.preserveAudioDescription) {
+        tracks.push({
+          audioIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          language: 'eng',
+          title: 'English (Audio Description)',
+          isDefault: false,
+          isAudioDescription: true,
+          isHearingImpaired: false,
+        });
+      }
+      return { audioTracks: tracks, hasClosedCaptions: channel.preserveCaptions };
+    }
+
+    if (!channel.preserveAudioDescription) {
+      return { audioTracks: [], hasClosedCaptions: channel.preserveCaptions };
+    }
+
+    const url = this.buildInputUrl(channel, settings);
+    const args = [
+      '-v', 'quiet',
+      '-print_format', 'json',
+      '-show_streams',
+      '-analyzeduration', '2500000',
+      '-probesize', '2500000',
+      url,
+    ];
+
+    return new Promise((resolve) => {
+      execFile(settings.ffprobePath, args, { timeout: 3500 }, (err, stdout) => {
+        if (err) {
+          resolve({ audioTracks: [], hasClosedCaptions: channel.preserveCaptions });
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout) as { streams?: FfprobeStream[] };
+          const streams = parsed.streams || [];
+          const video = streams.find((s) => s.codec_type === 'video');
+          const audioStreams = streams.filter((s) => s.codec_type === 'audio');
+          const audioTracks: ProbedAudioTrack[] = audioStreams.map((s, idx) => {
+            const isAd = detectAudioDescription(s, idx, channel.audioDescriptionTrackIndex);
+            return {
+              audioIndex: idx,
+              codec: s.codec_name || 'unknown',
+              channels: s.channels || 2,
+              language: (s.tags?.language || 'eng').toLowerCase(),
+              title: (s.tags?.title || s.tags?.handler_name || '').trim(),
+              isDefault: idx === 0 || s.disposition?.default === 1,
+              isAudioDescription: isAd,
+              isHearingImpaired: s.disposition?.hearing_impaired === 1,
+            };
+          });
+          resolve({
+            audioTracks,
+            hasClosedCaptions: Boolean(video?.closed_captions === 1) || channel.preserveCaptions,
+          });
+        } catch {
+          resolve({ audioTracks: [], hasClosedCaptions: channel.preserveCaptions });
+        }
+      });
+    });
+  }
+
+  private buildCodecArgs(
+    channel: Channel,
+    settings: GatewaySettings,
+    forceTranscode: boolean,
+    options: {
+      mode: 'hls-single' | 'hls-multi' | 'ts';
+      audioTracks: ProbedAudioTrack[];
+    }
+  ): string[] {
+    const profile: TranscodeProfile =
+      forceTranscode && channel.profile === 'remux' ? 'transcode-h264' : channel.profile;
+
+    const mapArgs: string[] = [];
+    if (forceTranscode) {
+      // testsrc: input 0 = video, input 1 = main audio, input 2 = optional audio description
+      mapArgs.push('-map', '0:v:0', '-map', '1:a:0');
+      if (channel.preserveAudioDescription) {
+        mapArgs.push('-map', '2:a:0');
+      }
+    } else if (options.mode === 'hls-multi' && options.audioTracks.length >= 2) {
+      mapArgs.push('-map', '0:v:0');
+      for (const tr of options.audioTracks) {
+        mapArgs.push('-map', `0:a:${tr.audioIndex}`);
+      }
+    } else if (options.mode === 'ts') {
+      // MPEG-TS fan-out passes through video, ALL audio tracks (AD/SAP), and subtitle PIDs
+      mapArgs.push('-map', '0:v:0?');
+      mapArgs.push('-map', channel.preserveAudioDescription ? '0:a?' : '0:a:0?');
+      if (channel.preserveCaptions) {
+        mapArgs.push('-map', '0:s?');
+      }
+    } else {
+      mapArgs.push('-map', '0:v:0?', '-map', '0:a:0?');
+    }
+
+    const metaArgs: string[] = [];
+    if (!forceTranscode) {
+      metaArgs.push('-map_metadata', '0');
+    }
+
+    // Tag audio track metadata & dispositions for Audio Description (visual_impaired)
+    if (forceTranscode) {
+      metaArgs.push(
+        '-metadata:s:a:0', 'language=eng',
+        '-metadata:s:a:0', 'title=English (Main Audio)',
+        '-disposition:a:0', 'default'
+      );
+      if (channel.preserveAudioDescription) {
+        metaArgs.push(
+          '-metadata:s:a:1', 'language=eng',
+          '-metadata:s:a:1', 'title=English (Audio Description)',
+          '-disposition:a:1', 'visual_impaired'
+        );
+      }
+    } else if (channel.preserveAudioDescription && channel.audioDescriptionTrackIndex !== null) {
+      const adIdx = channel.audioDescriptionTrackIndex;
+      metaArgs.push(`-disposition:a:${adIdx}`, 'visual_impaired');
+      metaArgs.push(`-metadata:s:a:${adIdx}`, 'title=Audio Description');
+    }
 
     if (profile === 'remux') {
-      return [
-        '-map', '0:v:0?',
-        '-map', '0:a:0?',
-        '-c:v', 'copy',
-        '-c:a', 'copy',
-      ];
+      const copyArgs = [...mapArgs, ...metaArgs, '-c:v', 'copy', '-c:a', 'copy'];
+      if (options.mode === 'ts' && channel.preserveCaptions) {
+        copyArgs.push('-c:s', 'copy');
+      }
+      return copyArgs;
     }
 
     const gopSize = Math.max(30, Math.round(30 * settings.hlsSegmentDuration));
@@ -179,13 +399,7 @@ export class StreamManager {
       filters.push('scale=-2:720');
     }
 
-    const args: string[] = [];
-    if (forceTranscode) {
-      // testsrc has video on input 0 and audio on input 1
-      args.push('-map', '0:v:0', '-map', '1:a:0');
-    } else {
-      args.push('-map', '0:v:0?', '-map', '0:a:0?');
-    }
+    const args: string[] = [...mapArgs, ...metaArgs];
 
     if (filters.length > 0) {
       args.push('-vf', filters.join(','));
@@ -198,6 +412,8 @@ export class StreamManager {
       '-profile:v', 'main',
       '-level', '4.1',
       '-pix_fmt', 'yuv420p',
+      // Explicitly preserve ATSC A/53 CEA-608/708 closed captions inside H.264 SEI NAL units
+      '-a53cc', channel.preserveCaptions ? '1' : '0',
       '-g', String(gopSize),
       '-keyint_min', String(gopSize),
       '-sc_threshold', '0'
@@ -216,20 +432,101 @@ export class StreamManager {
       '-ar', '48000'
     );
 
+    if (options.mode === 'ts' && channel.preserveCaptions) {
+      args.push('-c:s', 'copy');
+    }
+
     return args;
   }
 
   /**
-   * Ensures an HLS worker is running for the channel and waits until index.m3u8 is ready.
+   * Generates an RFC 8216 Master Playlist with ADA Closed Captions (CEA-608/708)
+   * and selectable Audio Description (CHARACTERISTICS="public.accessibility.describes-video") tracks.
+   */
+  buildMasterPlaylist(channel: Channel, worker: HlsWorker): string {
+    const ccLang = toHlsLang(channel.captionLanguage || 'en');
+    const ccLine = channel.preserveCaptions
+      ? `#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",LANGUAGE="${escapeHlsQuoted(ccLang)}",NAME="Closed Captions (CC1)",INSTREAM-ID="CC1",DEFAULT=NO,AUTOSELECT=YES`
+      : null;
+
+    const rawMasterPath = path.join(worker.dir, 'master_raw.m3u8');
+
+    if (worker.multiAudio && fs.existsSync(rawMasterPath)) {
+      const raw = fs.readFileSync(rawMasterPath, 'utf-8');
+      const rawLines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const streamInfLine = rawLines.find((l) => l.startsWith('#EXT-X-STREAM-INF:'));
+
+      const out: string[] = ['#EXTM3U', '#EXT-X-VERSION:6'];
+      if (ccLine) out.push(ccLine);
+
+      worker.audioTracks.forEach((tr, idx) => {
+        const lang = toHlsLang(tr.language);
+        const name = escapeHlsQuoted(defaultAudioTrackTitle(tr));
+        const isDef = idx === 0 ? 'YES' : 'NO';
+        const chars = tr.isAudioDescription
+          ? ',CHARACTERISTICS="public.accessibility.describes-video"'
+          : '';
+        out.push(
+          `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="${name}",LANGUAGE="${escapeHlsQuoted(lang)}",DEFAULT=${isDef},AUTOSELECT=YES${chars},URI="variant_a${idx}.m3u8"`
+        );
+      });
+
+      let inf = streamInfLine || '#EXT-X-STREAM-INF:BANDWIDTH=4500000,AUDIO="aud"';
+      // Normalize FFmpeg's AUDIO="group_aud" to our clean AUDIO="aud"
+      if (/AUDIO="[^"]*"/.test(inf)) {
+        inf = inf.replace(/AUDIO="[^"]*"/, 'AUDIO="aud"');
+      } else {
+        inf += ',AUDIO="aud"';
+      }
+      if (ccLine && !inf.includes('CLOSED-CAPTIONS=')) {
+        inf += ',CLOSED-CAPTIONS="cc"';
+      }
+      out.push(inf);
+      out.push('variant_v0.m3u8');
+      return out.join('\n') + '\n';
+    }
+
+    // Single-variant master playlist with RFC 8216 Closed Captions signaling
+    const bandwidth =
+      worker.bitrateKbps && worker.bitrateKbps > 0
+        ? Math.round(worker.bitrateKbps * 1000)
+        : channel.profile === 'transcode-720p'
+          ? 3800000
+          : 5500000;
+
+    const out: string[] = ['#EXTM3U', '#EXT-X-VERSION:6'];
+    if (ccLine) out.push(ccLine);
+    out.push(
+      `#EXT-X-STREAM-INF:BANDWIDTH=${bandwidth}${ccLine ? ',CLOSED-CAPTIONS="cc"' : ''}`
+    );
+    out.push('variant_v0.m3u8');
+    return out.join('\n') + '\n';
+  }
+
+  /**
+   * Ensures an HLS worker is running for the channel and returns the ADA master playlist content.
    */
   async ensureHlsReady(channel: Channel, viewerKey: string): Promise<string> {
     const worker = this.ensureHlsWorker(channel);
     worker.lastAccessAt = Date.now();
     worker.recentViewers.set(viewerKey, Date.now());
 
-    const playlistPath = path.join(worker.dir, 'index.m3u8');
-    if (fs.existsSync(playlistPath) && fs.readFileSync(playlistPath, 'utf-8').includes('.ts')) {
-      return playlistPath;
+    if (worker.startingPromise) {
+      await worker.startingPromise;
+    }
+
+    const videoPlaylistPath = path.join(worker.dir, 'variant_v0.m3u8');
+    const rawMasterPath = path.join(worker.dir, 'master_raw.m3u8');
+
+    const isReady = () => {
+      if (!fs.existsSync(videoPlaylistPath)) return false;
+      if (!fs.readFileSync(videoPlaylistPath, 'utf-8').includes('.ts')) return false;
+      if (worker.multiAudio && !fs.existsSync(rawMasterPath)) return false;
+      return true;
+    };
+
+    if (isReady()) {
+      return this.buildMasterPlaylist(channel, worker);
     }
 
     const timeoutMs = this.store.getSettings().startupTimeoutSeconds * 1000;
@@ -239,11 +536,8 @@ export class StreamManager {
       if (worker.state === 'error' || worker.stopping) {
         throw new Error(worker.lastError || 'Stream failed to start');
       }
-      if (fs.existsSync(playlistPath)) {
-        const content = fs.readFileSync(playlistPath, 'utf-8');
-        if (content.includes('.ts')) {
-          return playlistPath;
-        }
+      if (isReady()) {
+        return this.buildMasterPlaylist(channel, worker);
       }
       await new Promise((r) => setTimeout(r, 250));
     }
@@ -266,7 +560,7 @@ export class StreamManager {
 
   ensureHlsWorker(channel: Channel): HlsWorker {
     let worker = this.hlsWorkers.get(channel.id);
-    if (worker && worker.proc && !worker.stopping) {
+    if (worker && (worker.proc || worker.startingPromise) && !worker.stopping) {
       return worker;
     }
 
@@ -279,7 +573,7 @@ export class StreamManager {
         proc: null,
         state: 'starting',
         dir,
-        startedAt: null,
+        startedAt: Date.now(),
         lastAccessAt: Date.now(),
         recentViewers: new Map(),
         bitrateKbps: null,
@@ -288,6 +582,10 @@ export class StreamManager {
         stopping: false,
         restartTimer: null,
         restartAttempts: 0,
+        multiAudio: false,
+        audioTracks: [],
+        captionsSignaled: channel.preserveCaptions,
+        startingPromise: null,
       };
       this.hlsWorkers.set(channel.id, worker);
     } else {
@@ -295,76 +593,117 @@ export class StreamManager {
       worker.stopping = false;
       worker.state = 'starting';
       worker.lastError = null;
+      worker.startedAt = Date.now();
+      worker.captionsSignaled = channel.preserveCaptions;
       if (worker.restartTimer) {
         clearTimeout(worker.restartTimer);
         worker.restartTimer = null;
       }
     }
 
+    const activeWorker = worker;
     const settings = this.store.getSettings();
-    const { inputArgs, forceTranscode } = this.prepareInputArgs(channel, settings);
-    const codecArgs = this.buildCodecArgs(channel, settings, forceTranscode);
 
-    const playlistPath = path.join(dir, 'index.m3u8');
-    const segmentPattern = path.join(dir, 'seg_%05d.ts');
+    activeWorker.startingPromise = (async () => {
+      try {
+        const probeInfo = await this.probeTracksFast(channel, settings);
+        if (activeWorker.stopping) return;
 
-    const args = [
-      '-hide_banner',
-      '-loglevel', 'warning',
-      '-stats',
-      ...inputArgs,
-      ...codecArgs,
-      '-f', 'hls',
-      '-hls_time', String(settings.hlsSegmentDuration),
-      '-hls_list_size', String(settings.hlsListSize),
-      '-hls_delete_threshold', '2',
-      '-hls_flags', 'delete_segments+append_list+independent_segments+temp_file',
-      '-hls_segment_filename', segmentPattern,
-      playlistPath,
-    ];
+        const multiAudio = channel.preserveAudioDescription && probeInfo.audioTracks.length >= 2;
+        activeWorker.multiAudio = multiAudio;
+        activeWorker.audioTracks = probeInfo.audioTracks;
+        activeWorker.captionsSignaled = channel.preserveCaptions;
 
-    const proc = spawn(settings.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    worker.proc = proc;
-    worker.startedAt = Date.now();
+        const { inputArgs, forceTranscode } = this.prepareInputArgs(channel, settings);
+        const codecArgs = this.buildCodecArgs(channel, settings, forceTranscode, {
+          mode: multiAudio ? 'hls-multi' : 'hls-single',
+          audioTracks: probeInfo.audioTracks,
+        });
 
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf-8');
-      this.parseFfmpegStats(worker!, text);
-    });
+        let hlsOutputArgs: string[];
+        if (multiAudio) {
+          const streamMapParts = probeInfo.audioTracks.map((tr, idx) => {
+            const lang = toHlsLang(tr.language);
+            return `a:${idx},agroup:aud,language:${lang},name:a${idx},default:${idx === 0 ? 'yes' : 'no'}`;
+          });
+          streamMapParts.push('v:0,agroup:aud,name:v0');
+          hlsOutputArgs = [
+            '-f', 'hls',
+            '-hls_time', String(settings.hlsSegmentDuration),
+            '-hls_list_size', String(settings.hlsListSize),
+            '-hls_delete_threshold', '2',
+            '-hls_flags', 'delete_segments+append_list+independent_segments+temp_file',
+            '-master_pl_name', 'master_raw.m3u8',
+            '-var_stream_map', streamMapParts.join(' '),
+            '-hls_segment_filename', path.join(dir, 'seg_%v_%05d.ts'),
+            path.join(dir, 'variant_%v.m3u8'),
+          ];
+        } else {
+          hlsOutputArgs = [
+            '-f', 'hls',
+            '-hls_time', String(settings.hlsSegmentDuration),
+            '-hls_list_size', String(settings.hlsListSize),
+            '-hls_delete_threshold', '2',
+            '-hls_flags', 'delete_segments+append_list+independent_segments+temp_file',
+            '-hls_segment_filename', path.join(dir, 'seg_v0_%05d.ts'),
+            path.join(dir, 'variant_v0.m3u8'),
+          ];
+        }
 
-    proc.on('error', (err) => {
-      worker!.state = 'error';
-      worker!.lastError = `Failed to spawn ffmpeg: ${err.message}`;
-      worker!.proc = null;
-    });
+        const args = [
+          '-hide_banner',
+          '-loglevel', 'warning',
+          '-stats',
+          ...inputArgs,
+          ...codecArgs,
+          ...hlsOutputArgs,
+        ];
 
-    proc.on('exit', (code, signal) => {
-      worker!.proc = null;
-      if (worker!.stopping) {
-        worker!.state = 'standby';
-        return;
-      }
+        const proc = spawn(settings.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+        activeWorker.proc = proc;
+        activeWorker.startedAt = Date.now();
 
-      worker!.state = 'error';
-      worker!.lastError = worker!.lastError || `FFmpeg exited (code=${code}, signal=${signal})`;
+        proc.stderr?.on('data', (chunk: Buffer) => {
+          const text = chunk.toString('utf-8');
+          this.parseFfmpegStats(activeWorker, text);
+        });
 
-      // Auto-restart if channel is still alwaysOn or has recent viewers
-      const latestChannel = this.store.getChannel(channel.id);
-      const hasRecentDemand = Date.now() - worker!.lastAccessAt < settings.idleTimeoutSeconds * 1000;
-      if (latestChannel?.enabled && (latestChannel.alwaysOn || hasRecentDemand)) {
-        const backoffMs = Math.min(30000, 2000 * Math.pow(2, worker!.restartAttempts));
-        worker!.restartAttempts += 1;
-        worker!.restartTimer = setTimeout(() => {
-          const chNow = this.store.getChannel(channel.id);
-          if (chNow?.enabled && !worker!.stopping) {
-            this.ensureHlsWorker(chNow);
+        proc.on('error', (err) => {
+          activeWorker.state = 'error';
+          activeWorker.lastError = `Failed to spawn ffmpeg: ${err.message}`;
+          activeWorker.proc = null;
+        });
+
+        proc.on('exit', (code, signal) => {
+          activeWorker.proc = null;
+          if (activeWorker.stopping) {
+            activeWorker.state = 'standby';
+            return;
           }
-        }, backoffMs);
-        worker!.restartTimer.unref();
-      }
-    });
 
-    return worker;
+          activeWorker.state = 'error';
+          activeWorker.lastError = activeWorker.lastError || `FFmpeg exited (code=${code}, signal=${signal})`;
+
+          const latestChannel = this.store.getChannel(channel.id);
+          const hasRecentDemand = Date.now() - activeWorker.lastAccessAt < settings.idleTimeoutSeconds * 1000;
+          if (latestChannel?.enabled && (latestChannel.alwaysOn || hasRecentDemand)) {
+            const backoffMs = Math.min(30000, 2000 * Math.pow(2, activeWorker.restartAttempts));
+            activeWorker.restartAttempts += 1;
+            activeWorker.restartTimer = setTimeout(() => {
+              const chNow = this.store.getChannel(channel.id);
+              if (chNow?.enabled && !activeWorker.stopping) {
+                this.ensureHlsWorker(chNow);
+              }
+            }, backoffMs);
+            activeWorker.restartTimer.unref();
+          }
+        });
+      } finally {
+        activeWorker.startingPromise = null;
+      }
+    })();
+
+    return activeWorker;
   }
 
   private parseFfmpegStats(worker: HlsWorker, text: string): void {
@@ -438,7 +777,10 @@ export class StreamManager {
 
     const settings = this.store.getSettings();
     const { inputArgs, forceTranscode } = this.prepareInputArgs(channel, settings);
-    const codecArgs = this.buildCodecArgs(channel, settings, forceTranscode);
+    const codecArgs = this.buildCodecArgs(channel, settings, forceTranscode, {
+      mode: 'ts',
+      audioTracks: [],
+    });
 
     const args = [
       '-hide_banner',
@@ -595,6 +937,8 @@ export class StreamManager {
       bitrateKbps: hls?.bitrateKbps ?? null,
       fps: hls?.fps ?? null,
       lastError: hls?.lastError ?? ts?.lastError ?? null,
+      activeAudioTracks: hls?.audioTracks,
+      captionsSignaled: hls?.captionsSignaled,
     };
   }
 
@@ -607,31 +951,59 @@ export class StreamManager {
   }
 
   /**
-   * Probes a channel source URL with ffprobe to inspect video/audio codecs and recommend remux vs transcode.
+   * Probes a channel source URL with ffprobe to inspect video/audio codecs,
+   * CEA-608/708 closed captions, subtitle PIDs, and secondary Audio Description / SAP tracks.
    */
   async probeChannel(channel: Channel): Promise<ProbeResult> {
     const settings = this.store.getSettings();
     const srcType = this.detectSourceType(channel);
 
     if (srcType === 'testsrc') {
+      const audioTracks: ProbedAudioTrack[] = [
+        {
+          audioIndex: 0,
+          codec: 'aac',
+          channels: 2,
+          language: 'eng',
+          title: 'English (Main Audio — 440Hz)',
+          isDefault: true,
+          isAudioDescription: false,
+          isHearingImpaired: false,
+        },
+      ];
+      if (channel.preserveAudioDescription) {
+        audioTracks.push({
+          audioIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          language: 'eng',
+          title: 'English (Audio Description — 660Hz)',
+          isDefault: false,
+          isAudioDescription: true,
+          isHearingImpaired: false,
+        });
+      }
       return {
         reachable: true,
         videoCodec: 'rawvideo (SMPTE Bars)',
-        audioCodec: 'pcm_f32le (440Hz Tone)',
+        audioCodec: 'pcm_f32le (Dual Tone ADA Test)',
         width: 1280,
         height: 720,
         fieldOrder: 'progressive',
         isInterlaced: false,
         bitrateKbps: 3500,
+        hasClosedCaptions: channel.preserveCaptions,
+        audioTracks,
+        subtitleTracks: [],
+        adaSummary: channel.preserveAudioDescription
+          ? 'ADA Test Mode: 2 audio tracks (Main + Audio Description) and HLS CC1 signaling active.'
+          : '1 audio track; enable Audio Description passthrough to test multi-track AD switching.',
         recommendedProfile: 'transcode-h264',
-        recommendationReason: 'Built-in test pattern automatically encodes to H.264/AAC for all TV players.',
+        recommendationReason: 'Built-in test pattern automatically encodes to H.264/AAC with dual-track ADA audio for all TV players.',
       };
     }
 
-    let url = channel.sourceUrl.trim();
-    if ((srcType === 'udp' || srcType === 'rtp') && settings.multicastInterface && !url.includes('localaddr=')) {
-      url += (url.includes('?') ? '&' : '?') + `localaddr=${settings.multicastInterface}`;
-    }
+    const url = this.buildInputUrl(channel, settings);
 
     const args = [
       '-v', 'quiet',
@@ -655,6 +1027,10 @@ export class StreamManager {
             fieldOrder: null,
             isInterlaced: false,
             bitrateKbps: null,
+            hasClosedCaptions: false,
+            audioTracks: [],
+            subtitleTracks: [],
+            adaSummary: 'Stream unreachable — unable to inspect captions or audio description tracks.',
             recommendedProfile: 'remux',
             recommendationReason: 'Could not reach stream within 10 seconds. Verify VLAN/IGMP multicast routing and source URL.',
             rawError: (stderr || err.message || '').trim().slice(0, 300),
@@ -664,20 +1040,15 @@ export class StreamManager {
 
         try {
           const parsed = JSON.parse(stdout) as {
-            streams?: Array<{
-              codec_type?: string;
-              codec_name?: string;
-              width?: number;
-              height?: number;
-              field_order?: string;
-              bit_rate?: string;
-            }>;
+            streams?: FfprobeStream[];
             format?: { bit_rate?: string };
           };
 
           const streams = parsed.streams || [];
           const video = streams.find((s) => s.codec_type === 'video');
-          const audio = streams.find((s) => s.codec_type === 'audio');
+          const audioStreams = streams.filter((s) => s.codec_type === 'audio');
+          const subtitleStreams = streams.filter((s) => s.codec_type === 'subtitle');
+          const audio = audioStreams[0];
 
           const videoCodec = video?.codec_name || null;
           const audioCodec = audio?.codec_name || null;
@@ -685,19 +1056,59 @@ export class StreamManager {
           const isInterlaced = Boolean(fieldOrder && fieldOrder !== 'progressive' && fieldOrder !== 'unknown');
           const rawBitrate = Number(parsed.format?.bit_rate || video?.bit_rate || 0);
           const bitrateKbps = rawBitrate > 0 ? Math.round(rawBitrate / 1000) : null;
+          const hasClosedCaptions = Boolean(video?.closed_captions === 1);
+
+          const audioTracks: ProbedAudioTrack[] = audioStreams.map((s, idx) => ({
+            audioIndex: idx,
+            codec: s.codec_name || 'unknown',
+            channels: s.channels || 2,
+            language: (s.tags?.language || 'und').toLowerCase(),
+            title: (s.tags?.title || s.tags?.handler_name || '').trim(),
+            isDefault: idx === 0 || s.disposition?.default === 1,
+            isAudioDescription: detectAudioDescription(s, idx, channel.audioDescriptionTrackIndex),
+            isHearingImpaired: s.disposition?.hearing_impaired === 1,
+          }));
+
+          const subtitleTracks: ProbedSubtitleTrack[] = subtitleStreams.map((s, idx) => ({
+            subtitleIndex: idx,
+            codec: s.codec_name || 'unknown',
+            language: (s.tags?.language || 'und').toLowerCase(),
+            title: (s.tags?.title || s.tags?.handler_name || '').trim(),
+          }));
+
+          const adTracks = audioTracks.filter((t) => t.isAudioDescription);
+          const adaParts: string[] = [];
+          if (hasClosedCaptions) adaParts.push('CEA-608/708 captions detected');
+          else if (subtitleTracks.length > 0) adaParts.push(`${subtitleTracks.length} subtitle PID(s) detected`);
+          else adaParts.push('no embedded CC detected in probe window');
+
+          if (adTracks.length > 0) {
+            adaParts.push(
+              `Audio Description on track #${adTracks.map((t) => t.audioIndex + 1).join(', #')}`
+            );
+          } else if (audioTracks.length > 1) {
+            adaParts.push(
+              `${audioTracks.length} audio tracks detected (set Audio Description track override in Channel Edit if one is AD/SAP)`
+            );
+          } else {
+            adaParts.push(`${audioTracks.length} audio track`);
+          }
 
           const videoOkForRemux = videoCodec === 'h264';
-          const audioOkForRemux = !audioCodec || audioCodec === 'aac' || audioCodec === 'mp3';
+          const allAudioOkForRemux =
+            audioTracks.length === 0 ||
+            audioTracks.every((t) => t.codec === 'aac' || t.codec === 'mp3');
 
           let recommendedProfile: TranscodeProfile = 'remux';
-          let recommendationReason = 'H.264/AAC detected — Remux (stream copy) works natively on Apple TV, Roku, Android TV, and browsers with minimal CPU.';
+          let recommendationReason =
+            'H.264/AAC detected — Remux (stream copy) preserves native captions and all audio tracks with minimal CPU.';
 
-          if (!videoOkForRemux || !audioOkForRemux) {
+          if (!videoOkForRemux || !allAudioOkForRemux) {
             recommendedProfile = 'transcode-h264';
             const reasons: string[] = [];
             if (!videoOkForRemux) reasons.push(`video is ${videoCodec || 'unknown'} (not H.264)`);
-            if (!audioOkForRemux) reasons.push(`audio is ${audioCodec} (not AAC)`);
-            recommendationReason = `Detected ${reasons.join(' and ')} — use H.264/AAC Transcode for Apple TV, Roku, and Smart TV compatibility.${isInterlaced ? ' Enable Deinterlace (yadif).' : ''}`;
+            if (!allAudioOkForRemux) reasons.push(`audio includes ${audioTracks.map((t) => t.codec).join('/')} (not AAC)`);
+            recommendationReason = `Detected ${reasons.join(' and ')} — use H.264/AAC Transcode (preserves A/53 CEA-608/708 captions and transcodes all audio/AD tracks to AAC).${isInterlaced ? ' Enable Deinterlace (yadif).' : ''}`;
           }
 
           resolve({
@@ -709,6 +1120,10 @@ export class StreamManager {
             fieldOrder,
             isInterlaced,
             bitrateKbps,
+            hasClosedCaptions,
+            audioTracks,
+            subtitleTracks,
+            adaSummary: adaParts.join(' · '),
             recommendedProfile,
             recommendationReason,
           });
@@ -722,6 +1137,10 @@ export class StreamManager {
             fieldOrder: null,
             isInterlaced: false,
             bitrateKbps: null,
+            hasClosedCaptions: false,
+            audioTracks: [],
+            subtitleTracks: [],
+            adaSummary: 'Failed to parse FFprobe accessibility metadata.',
             recommendedProfile: 'remux',
             recommendationReason: 'Failed to parse ffprobe output.',
             rawError: String(parseErr),

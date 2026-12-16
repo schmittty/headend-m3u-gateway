@@ -183,6 +183,8 @@ export function createMetricsRouter(
         profile: ch.profile,
         enabled: ch.enabled ? 1 : 0,
         alwaysOn: ch.alwaysOn ? 1 : 0,
+        preserveCaptions: ch.preserveCaptions ? 1 : 0,
+        preserveAudioDescription: ch.preserveAudioDescription ? 1 : 0,
         state,
         stateCode,
         hlsState,
@@ -196,6 +198,16 @@ export function createMetricsRouter(
         lastError: st?.lastError || '',
       };
     });
+
+    const captionsPassthroughChannels = channels.filter((c) => c.enabled && c.preserveCaptions).length;
+    const audioDescriptionPassthroughChannels = channels.filter(
+      (c) => c.enabled && c.preserveAudioDescription
+    ).length;
+    const adaConfiguredChannels = channels.filter(
+      (c) => c.enabled && c.preserveCaptions && c.preserveAudioDescription
+    ).length;
+    const adaCoveragePercent =
+      enabledChannels > 0 ? round1((adaConfiguredChannels / enabledChannels) * 100) : 100;
 
     const errorsCount = alerts.filter((a) => a.level === 'error').length;
     const warningsCount = alerts.filter((a) => a.level === 'warning').length;
@@ -277,6 +289,12 @@ export function createMetricsRouter(
         viewerHours30d,
         dataSent30dGb: round2(dataSent30dMb / 1024),
         peakViewers30d,
+      },
+      accessibility: {
+        captionsPassthroughChannels,
+        audioDescriptionPassthroughChannels,
+        adaConfiguredChannels,
+        adaCoveragePercent,
       },
       host: {
         cpuCores: snap.host.cpuCores,
@@ -376,6 +394,9 @@ export function createMetricsRouter(
       '# HELP headend_security_failed_logins_24h Failed sign-in attempts in the last 24 hours',
       '# TYPE headend_security_failed_logins_24h gauge',
       `headend_security_failed_logins_24h ${m.security.failedLogins24h}`,
+      '# HELP headend_ada_coverage_percent Percentage of enabled channels with both Captions and Audio Description passthrough enabled',
+      '# TYPE headend_ada_coverage_percent gauge',
+      `headend_ada_coverage_percent ${m.accessibility.adaCoveragePercent}`,
       '# HELP headend_channel_state Per-channel runtime state (0=standby, 1=starting, 2=live, 3=error)',
       '# TYPE headend_channel_state gauge',
     ];

@@ -55,21 +55,29 @@ export const ImportModal: React.FC<Props> = ({ onImported, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-modal-title"
+    >
       <div className="gw-card max-h-[90vh] w-full max-w-3xl overflow-y-auto shadow-2xl">
         <div
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: 'var(--border)' }}
         >
           <div className="flex items-center gap-2">
-            <Upload className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
-            <h3 className="text-sm font-semibold">Bulk Import Channels (M3U or CSV)</h3>
+            <Upload className="h-4 w-4" style={{ color: 'var(--accent-text)' }} aria-hidden="true" />
+            <h3 id="import-modal-title" className="text-sm font-semibold">
+              Bulk Import Channels (M3U or CSV)
+            </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="rounded p-1 transition hover:opacity-80"
             style={{ color: 'var(--text-muted)' }}
+            aria-label="Close bulk import dialog"
           >
             <X className="h-4 w-4" />
           </button>

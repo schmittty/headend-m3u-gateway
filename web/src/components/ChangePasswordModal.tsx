@@ -40,15 +40,20 @@ export const ChangePasswordModal: React.FC<Props> = ({ forced = false, onUpdated
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="password-modal-title"
+    >
       <div className="gw-card w-full max-w-md shadow-2xl">
         <div
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: 'var(--border)' }}
         >
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
-            <h3 className="text-sm font-semibold">
+            <KeyRound className="h-4 w-4" style={{ color: 'var(--accent-text)' }} aria-hidden="true" />
+            <h3 id="password-modal-title" className="text-sm font-semibold">
               {forced ? 'Set a new password' : 'Change password'}
             </h3>
           </div>

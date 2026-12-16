@@ -15,6 +15,10 @@ export interface Channel {
   deinterlace: boolean;
   alwaysOn: boolean;
   enabled: boolean;
+  preserveCaptions: boolean;
+  preserveAudioDescription: boolean;
+  audioDescriptionTrackIndex: number | null;
+  captionLanguage: string;
   notes: string;
   createdAt: string;
   updatedAt: string;
@@ -51,6 +55,24 @@ export interface StoreData {
 
 export type StreamState = 'standby' | 'starting' | 'live' | 'error';
 
+export interface ProbedAudioTrack {
+  audioIndex: number;
+  codec: string;
+  channels: number;
+  language: string;
+  title: string;
+  isDefault: boolean;
+  isAudioDescription: boolean;
+  isHearingImpaired: boolean;
+}
+
+export interface ProbedSubtitleTrack {
+  subtitleIndex: number;
+  codec: string;
+  language: string;
+  title: string;
+}
+
 export interface ChannelRuntimeStatus {
   channelId: string;
   hlsState: StreamState;
@@ -63,6 +85,8 @@ export interface ChannelRuntimeStatus {
   bitrateKbps: number | null;
   fps: number | null;
   lastError: string | null;
+  activeAudioTracks?: ProbedAudioTrack[];
+  captionsSignaled?: boolean;
 }
 
 export interface ProbeResult {
@@ -74,6 +98,10 @@ export interface ProbeResult {
   fieldOrder: string | null;
   isInterlaced: boolean;
   bitrateKbps: number | null;
+  hasClosedCaptions: boolean;
+  audioTracks: ProbedAudioTrack[];
+  subtitleTracks: ProbedSubtitleTrack[];
+  adaSummary: string;
   recommendedProfile: TranscodeProfile;
   recommendationReason: string;
   rawError?: string;
@@ -91,6 +119,10 @@ export interface ImportChannelInput {
   deinterlace?: boolean;
   alwaysOn?: boolean;
   enabled?: boolean;
+  preserveCaptions?: boolean;
+  preserveAudioDescription?: boolean;
+  audioDescriptionTrackIndex?: number | null;
+  captionLanguage?: string;
   notes?: string;
 }
 
@@ -245,6 +277,8 @@ export interface ExecutiveChannelMetric {
   profile: TranscodeProfile;
   enabled: number;
   alwaysOn: number;
+  preserveCaptions: number;
+  preserveAudioDescription: number;
   state: StreamState;
   stateCode: number; // 0=standby, 1=starting, 2=live, 3=error
   hlsState: StreamState;
@@ -296,6 +330,12 @@ export interface ExecutiveMetricsResponse {
     viewerHours30d: number;
     dataSent30dGb: number;
     peakViewers30d: number;
+  };
+  accessibility: {
+    captionsPassthroughChannels: number;
+    audioDescriptionPassthroughChannels: number;
+    adaConfiguredChannels: number;
+    adaCoveragePercent: number;
   };
   host: {
     cpuCores: number;

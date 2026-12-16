@@ -12,6 +12,24 @@ export interface BrandingInfo {
   logoUrl: string;
 }
 
+export interface ProbedAudioTrack {
+  audioIndex: number;
+  codec: string;
+  channels: number;
+  language: string;
+  title: string;
+  isDefault: boolean;
+  isAudioDescription: boolean;
+  isHearingImpaired: boolean;
+}
+
+export interface ProbedSubtitleTrack {
+  subtitleIndex: number;
+  codec: string;
+  language: string;
+  title: string;
+}
+
 export interface Channel {
   id: string;
   number: number;
@@ -25,6 +43,10 @@ export interface Channel {
   deinterlace: boolean;
   alwaysOn: boolean;
   enabled: boolean;
+  preserveCaptions: boolean;
+  preserveAudioDescription: boolean;
+  audioDescriptionTrackIndex: number | null;
+  captionLanguage: string;
   notes: string;
   createdAt: string;
   updatedAt: string;
@@ -42,6 +64,8 @@ export interface ChannelRuntimeStatus {
   bitrateKbps: number | null;
   fps: number | null;
   lastError: string | null;
+  activeAudioTracks?: ProbedAudioTrack[];
+  captionsSignaled?: boolean;
 }
 
 export interface GatewaySettings {
@@ -91,6 +115,10 @@ export interface ProbeResult {
   fieldOrder: string | null;
   isInterlaced: boolean;
   bitrateKbps: number | null;
+  hasClosedCaptions: boolean;
+  audioTracks: ProbedAudioTrack[];
+  subtitleTracks: ProbedSubtitleTrack[];
+  adaSummary: string;
   recommendedProfile: TranscodeProfile;
   recommendationReason: string;
   rawError?: string;

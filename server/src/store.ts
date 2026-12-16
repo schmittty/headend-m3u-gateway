@@ -50,6 +50,38 @@ export class ConfigStore {
     this.data = this.load();
   }
 
+  private normalizeChannel(raw: Partial<Channel>): Channel {
+    const now = new Date().toISOString();
+    const adIdx =
+      raw.audioDescriptionTrackIndex !== undefined &&
+      raw.audioDescriptionTrackIndex !== null &&
+      Number.isFinite(Number(raw.audioDescriptionTrackIndex))
+        ? Math.max(0, Math.floor(Number(raw.audioDescriptionTrackIndex)))
+        : null;
+
+    return {
+      id: raw.id || slugifyId(raw.name || 'ch', raw.number || 1),
+      number: Number.isFinite(Number(raw.number)) ? Math.floor(Number(raw.number)) : 1,
+      name: (raw.name || 'Channel').trim(),
+      group: (raw.group || 'General').trim(),
+      logoUrl: (raw.logoUrl || '').trim(),
+      tvgId: (raw.tvgId || '').trim(),
+      sourceUrl: (raw.sourceUrl || '').trim(),
+      sourceType: raw.sourceType || 'auto',
+      profile: raw.profile || 'remux',
+      deinterlace: Boolean(raw.deinterlace),
+      alwaysOn: Boolean(raw.alwaysOn),
+      enabled: raw.enabled ?? true,
+      preserveCaptions: raw.preserveCaptions ?? true,
+      preserveAudioDescription: raw.preserveAudioDescription ?? true,
+      audioDescriptionTrackIndex: adIdx,
+      captionLanguage: (raw.captionLanguage || 'en').trim().toLowerCase().slice(0, 8) || 'en',
+      notes: (raw.notes || '').trim(),
+      createdAt: raw.createdAt || now,
+      updatedAt: raw.updatedAt || now,
+    };
+  }
+
   private load(): StoreData {
     if (!fs.existsSync(this.filePath)) {
       const initial: StoreData = {
@@ -67,7 +99,7 @@ export class ConfigStore {
       return {
         version: parsed.version ?? 1,
         settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-        channels: Array.isArray(parsed.channels) ? parsed.channels : [],
+        channels: Array.isArray(parsed.channels) ? parsed.channels.map((c) => this.normalizeChannel(c)) : [],
       };
     } catch (err) {
       console.error('Failed to parse channels.json, starting with defaults:', err);
@@ -208,6 +240,12 @@ export class ConfigStore {
     const now = new Date().toISOString();
     const number = input.number && Number.isFinite(input.number) ? Math.floor(input.number) : this.nextChannelNumber();
     const name = input.name.trim();
+    const adIdx =
+      input.audioDescriptionTrackIndex !== undefined &&
+      input.audioDescriptionTrackIndex !== null &&
+      Number.isFinite(Number(input.audioDescriptionTrackIndex))
+        ? Math.max(0, Math.floor(Number(input.audioDescriptionTrackIndex)))
+        : null;
     const channel: Channel = {
       id: slugifyId(name, number),
       number,
@@ -221,6 +259,10 @@ export class ConfigStore {
       deinterlace: Boolean(input.deinterlace),
       alwaysOn: Boolean(input.alwaysOn),
       enabled: input.enabled ?? true,
+      preserveCaptions: input.preserveCaptions ?? true,
+      preserveAudioDescription: input.preserveAudioDescription ?? true,
+      audioDescriptionTrackIndex: adIdx,
+      captionLanguage: (input.captionLanguage || 'en').trim().toLowerCase().slice(0, 8) || 'en',
       notes: (input.notes || '').trim(),
       createdAt: now,
       updatedAt: now,
@@ -234,6 +276,14 @@ export class ConfigStore {
     const idx = this.data.channels.findIndex((c) => c.id === id);
     if (idx === -1) return undefined;
     const existing = this.data.channels[idx];
+    const nextAdIdx =
+      patch.audioDescriptionTrackIndex === undefined
+        ? existing.audioDescriptionTrackIndex
+        : patch.audioDescriptionTrackIndex === null || String(patch.audioDescriptionTrackIndex).trim() === ''
+          ? null
+          : Number.isFinite(Number(patch.audioDescriptionTrackIndex))
+            ? Math.max(0, Math.floor(Number(patch.audioDescriptionTrackIndex)))
+            : existing.audioDescriptionTrackIndex;
     const updated: Channel = {
       ...existing,
       number: patch.number !== undefined ? Math.floor(Number(patch.number)) : existing.number,
@@ -247,6 +297,17 @@ export class ConfigStore {
       deinterlace: patch.deinterlace !== undefined ? Boolean(patch.deinterlace) : existing.deinterlace,
       alwaysOn: patch.alwaysOn !== undefined ? Boolean(patch.alwaysOn) : existing.alwaysOn,
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
+      preserveCaptions:
+        patch.preserveCaptions !== undefined ? Boolean(patch.preserveCaptions) : existing.preserveCaptions,
+      preserveAudioDescription:
+        patch.preserveAudioDescription !== undefined
+          ? Boolean(patch.preserveAudioDescription)
+          : existing.preserveAudioDescription,
+      audioDescriptionTrackIndex: nextAdIdx,
+      captionLanguage:
+        patch.captionLanguage !== undefined
+          ? patch.captionLanguage.trim().toLowerCase().slice(0, 8) || 'en'
+          : existing.captionLanguage,
       notes: patch.notes !== undefined ? patch.notes.trim() : existing.notes,
       updatedAt: new Date().toISOString(),
     };
@@ -287,6 +348,10 @@ export class ConfigStore {
         deinterlace: Boolean(input.deinterlace),
         alwaysOn: Boolean(input.alwaysOn),
         enabled: input.enabled ?? true,
+        preserveCaptions: input.preserveCaptions ?? true,
+        preserveAudioDescription: input.preserveAudioDescription ?? true,
+        audioDescriptionTrackIndex: null,
+        captionLanguage: (input.captionLanguage || 'en').trim().toLowerCase().slice(0, 8) || 'en',
         notes: (input.notes || '').trim(),
         createdAt: now,
         updatedAt: now,
