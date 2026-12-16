@@ -16,6 +16,10 @@ const DEFAULT_SETTINGS: GatewaySettings = {
   startupTimeoutSeconds: 12,
   ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
   ffprobePath: process.env.FFPROBE_PATH || 'ffprobe',
+  iptvCorsEnabled: true,
+  iptvCorsOrigins: '*',
+  iptvCorsAllowPrivateNetwork: true,
+  apiCorsOrigins: '',
 };
 
 export function slugifyId(name: string, number: number): string {
@@ -218,6 +222,13 @@ export class ConfigStore {
     next.footerText = (next.footerText ?? '').trim();
     next.ffmpegPath = (next.ffmpegPath || 'ffmpeg').trim();
     next.ffprobePath = (next.ffprobePath || 'ffprobe').trim();
+    next.iptvCorsEnabled = patch.iptvCorsEnabled !== undefined ? Boolean(patch.iptvCorsEnabled) : next.iptvCorsEnabled;
+    next.iptvCorsOrigins = (next.iptvCorsOrigins ?? '*').trim() || '*';
+    next.iptvCorsAllowPrivateNetwork =
+      patch.iptvCorsAllowPrivateNetwork !== undefined
+        ? Boolean(patch.iptvCorsAllowPrivateNetwork)
+        : next.iptvCorsAllowPrivateNetwork;
+    next.apiCorsOrigins = (next.apiCorsOrigins ?? '').trim();
     this.data.settings = next;
     this.persist();
     return this.getSettings();

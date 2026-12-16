@@ -2,12 +2,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import cors from 'cors';
 import { ConfigStore } from './store.js';
 import { AuthStore } from './authStore.js';
 import { ActivityLog } from './activityLog.js';
 import { StreamManager } from './streamManager.js';
 import { TelemetryCollector } from './telemetry.js';
+import { createApiCorsMiddleware, createIptvCorsMiddleware } from './corsMiddleware.js';
 import { createSessionResolver } from './authMiddleware.js';
 import { createPlaylistRouter } from './routes/playlist.js';
 import { createAuthRouter } from './routes/auth.js';
@@ -41,8 +41,11 @@ if (authStore.bootstrappedDefaultAdmin) {
 
 const app = express();
 app.set('trust proxy', true);
-app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
+
+// IPTV-grade CORS for open playback & public branding routes
+const iptvCors = createIptvCorsMiddleware(store);
+app.use(['/playlist.m3u', '/playlist.m3u8', '/epg.xml', '/streams', '/hdhr', '/branding'], iptvCors);
 
 // Public custom logo asset (displayed on sign-in screen and sidebar)
 app.get('/branding/logo', (_req, res) => {
@@ -63,7 +66,8 @@ app.get('/branding/logo', (_req, res) => {
 // Open LAN playback endpoints: M3U playlists, XMLTV EPG, HLS/MPEG-TS streams, HDHomeRun
 app.use(createPlaylistRouter(store, streams));
 
-// Resolve authenticated session cookie for /api routes
+// Scoped CORS + authenticated session cookie resolver for /api routes
+app.use('/api', createApiCorsMiddleware(store));
 app.use('/api', createSessionResolver(authStore));
 
 // Authentication, Users/Roles, and Active Directory / LDAP endpoints

@@ -659,6 +659,76 @@ export const SystemView: React.FC<Props> = ({
               />
             </div>
           </div>
+        </div>
+
+        {/* IPTV & API CORS */}
+        <div className="gw-card space-y-4 p-5">
+          <div>
+            <h2 className="text-sm font-semibold">IPTV &amp; API CORS (Cross-Origin Playback)</h2>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Controls cross-origin headers on <code>/playlist.m3u</code>, <code>/epg.xml</code>, <code>/streams/*</code>, and <code>/hdhr/*</code> for Smart TV apps (LG webOS, Samsung Tizen, BrightSign), web HLS players, and Chrome/Edge Private Network Access.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-5 text-xs">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={form.iptvCorsEnabled}
+                onChange={(e) => setForm({ ...form, iptvCorsEnabled: e.target.checked })}
+              />
+              Enable IPTV Playback CORS (with Range &amp; exposed headers)
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                disabled={!isAdmin || !form.iptvCorsEnabled}
+                checked={form.iptvCorsAllowPrivateNetwork}
+                onChange={(e) => setForm({ ...form, iptvCorsAllowPrivateNetwork: e.target.checked })}
+              />
+              Allow Private Network Access (<code>Access-Control-Allow-Private-Network: true</code>)
+            </label>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="sys-iptv-cors-origins" className="mb-1 block text-xs font-medium">
+                IPTV Allowed Origins
+              </label>
+              <input
+                id="sys-iptv-cors-origins"
+                type="text"
+                disabled={!isAdmin || !form.iptvCorsEnabled}
+                value={form.iptvCorsOrigins}
+                onChange={(e) => setForm({ ...form, iptvCorsOrigins: e.target.value })}
+                placeholder="* (all players) or https://tv.corp.local, https://signage.corp.local"
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Use <code>*</code> for maximum Smart TV &amp; web player compatibility, or comma-separated origins to restrict access.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="sys-api-cors-origins" className="mb-1 block text-xs font-medium">
+                External Dashboard / Admin Origins (<code>/api/*</code>)
+              </label>
+              <input
+                id="sys-api-cors-origins"
+                type="text"
+                disabled={!isAdmin}
+                value={form.apiCorsOrigins}
+                onChange={(e) => setForm({ ...form, apiCorsOrigins: e.target.value })}
+                placeholder="Blank = same-origin admin + header-key /api/metrics/*"
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Optional comma-separated origins allowed to send cookies to <code>/api/*</code> or restrict <code>/api/metrics/*</code>.
+              </p>
+            </div>
+          </div>
 
           {isAdmin && (
             <div className="flex justify-end pt-2">
