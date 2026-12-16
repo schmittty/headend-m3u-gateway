@@ -33,6 +33,7 @@ const DEFAULT_BRANDING: BrandingInfo = {
   serverSubtitle: 'On-premise IP headend to HLS & HTTP-TS distribution.',
   loginNotice: 'Authorized staff only. Sign-ins are recorded.',
   footerText: 'Headend M3U Gateway',
+  logoUrl: '',
 };
 
 export default function App() {
@@ -112,12 +113,13 @@ export default function App() {
       setChannels(chData.channels);
       setStatuses(chData.statuses);
       setSettings(s);
-      setBranding({
+      setBranding((prev) => ({
+        ...prev,
         serverName: s.serverName,
         serverSubtitle: s.serverSubtitle,
         loginNotice: s.loginNotice,
         footerText: s.footerText,
-      });
+      }));
       setActivities(act.entries);
       setError(null);
     } catch (err) {
@@ -205,12 +207,13 @@ export default function App() {
   const handleSaveSettings = async (patch: Partial<GatewaySettings>) => {
     const updated = await api.updateSettings(patch);
     setSettings(updated);
-    setBranding({
+    setBranding((prev) => ({
+      ...prev,
       serverName: updated.serverName,
       serverSubtitle: updated.serverSubtitle,
       loginNotice: updated.loginNotice,
       footerText: updated.footerText,
-    });
+    }));
   };
 
   if (!authChecked) {
@@ -257,7 +260,7 @@ export default function App() {
       {/* Sidebar brand header */}
       <div className="flex items-center justify-between gap-2 px-4 py-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <BrandMark size="sm" />
+          <BrandMark size="sm" logoUrl={branding.logoUrl} />
           <div className="min-w-0">
             <div className="truncate text-sm font-bold leading-tight">{branding.serverName}</div>
             <div className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -505,7 +508,7 @@ export default function App() {
             >
               <Menu className="h-4 w-4" />
             </button>
-            <BrandMark size="sm" />
+            <BrandMark size="sm" logoUrl={branding.logoUrl} />
             <span className="text-sm font-bold">{branding.serverName}</span>
           </div>
           <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -587,9 +590,12 @@ export default function App() {
           {activeTab === 'system' && settings && (
             <SystemView
               role={user.role}
+              baseUrl={baseUrl}
+              branding={branding}
               settings={settings}
               health={health}
               onSave={handleSaveSettings}
+              onBrandingChange={setBranding}
             />
           )}
         </main>

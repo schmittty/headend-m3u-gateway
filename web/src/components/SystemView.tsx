@@ -1,12 +1,34 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
-import type { GatewaySettings, HealthInfo, UserRole } from '../types';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  AlertCircle,
+  Upload,
+  RotateCcw,
+  KeyRound,
+  Copy,
+  Check,
+  Download,
+  Trash2,
+} from 'lucide-react';
+import { api } from '../api';
+import { copyTextToClipboard } from '../clipboard';
+import type {
+  BrandingInfo,
+  GatewaySettings,
+  HealthInfo,
+  MetricsApiConfig,
+  UserRole,
+} from '../types';
+import { BrandMark } from './BrandMark';
 
 interface Props {
   role: UserRole;
+  baseUrl: string;
+  branding: BrandingInfo;
   settings: GatewaySettings;
   health: HealthInfo | null;
   onSave: (patch: Partial<GatewaySettings>) => Promise<void>;
+  onBrandingChange: (branding: BrandingInfo) => void;
 }
 
 function formatUptime(seconds: number): string {
@@ -18,16 +40,56 @@ function formatUptime(seconds: number): string {
   return `${m}m ${seconds % 60}s`;
 }
 
-export const SystemView: React.FC<Props> = ({ role, settings, health, onSave }) => {
+export const SystemView: React.FC<Props> = ({
+  role,
+  baseUrl,
+  branding,
+  settings,
+  health,
+  onSave,
+  onBrandingChange,
+}) => {
   const [form, setForm] = useState<GatewaySettings>({ ...settings });
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Logo upload state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoBusy, setLogoBusy] = useState(false);
+
+  // Metrics API & Zabbix state
+  const [metricsCfg, setMetricsCfg] = useState<MetricsApiConfig | null>(null);
+  const [metricsBusy, setMetricsBusy] = useState(false);
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
   const isAdmin = role === 'admin';
 
   useEffect(() => {
     setForm({ ...settings });
   }, [settings]);
+
+  const loadMetricsCfg = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const cfg = await api.getMetricsConfig();
+      setMetricsCfg(cfg);
+    } catch {
+      // non-admin or unavailable
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    loadMetricsCfg();
+  }, [loadMetricsCfg]);
+
+  const handleCopy = async (key: string, value: string) => {
+    if (await copyTextToClipboard(value)) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1600);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,12 +107,118 @@ export const SystemView: React.FC<Props> = ({ role, settings, health, onSave }) 
     }
   };
 
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Logo image must be 2 MB or smaller.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      setLogoBusy(true);
+      setError(null);
+      setSavedMsg(null);
+      try {
+        const res = await api.uploadLogo(reader.result);
+        onBrandingChange(res.branding);
+        setSavedMsg('Custom application logo uploaded.');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to upload logo');
+      } finally {
+        setLogoBusy(false);
+      }
+    };
+    reader.onerror = () => {
+      setError('Failed to read selected image file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetLogo = async () => {
+    setLogoBusy(true);
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const res = await api.deleteLogo();
+      onBrandingChange(res.branding);
+      setSavedMsg('Restored default application logo.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset logo');
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  const handleToggleMetrics = async (patch: { enabled?: boolean; allowUnauthenticated?: boolean }) => {
+    setMetricsBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateMetricsConfig(patch);
+      setMetricsCfg(updated);
+      setSavedMsg('Monitoring API settings updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update Metrics API settings');
+    } finally {
+      setMetricsBusy(false);
+    }
+  };
+
+  const handleRotateKey = async () => {
+    if (
+      metricsCfg?.hasApiKey &&
+      !window.confirm('Generate a new Metrics API key? The previous key will stop working immediately.')
+    ) {
+      return;
+    }
+    setMetricsBusy(true);
+    setError(null);
+    try {
+      const res = await api.rotateMetricsApiKey();
+      setMetricsCfg(res.config);
+      setRevealedKey(res.apiKey);
+      setSavedMsg('New read-only Metrics API key generated. Copy it now — it will not be shown again.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate Metrics API key');
+    } finally {
+      setMetricsBusy(false);
+    }
+  };
+
+  const handleRevokeKey = async () => {
+    if (!window.confirm('Revoke the stored Metrics API key? Dashboards and Zabbix using it will lose access.')) {
+      return;
+    }
+    setMetricsBusy(true);
+    setError(null);
+    try {
+      const res = await api.revokeMetricsApiKey();
+      setMetricsCfg(res.config);
+      setRevealedKey(null);
+      setSavedMsg('Metrics API key revoked.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to revoke Metrics API key');
+    } finally {
+      setMetricsBusy(false);
+    }
+  };
+
+  const executiveUrl = `${baseUrl}/api/metrics/executive`;
+  const prometheusUrl = `${baseUrl}/api/metrics/prometheus`;
+  const curlExample = metricsCfg?.allowUnauthenticated
+    ? `curl -s "${executiveUrl}"`
+    : `curl -s -H "X-API-Key: ${revealedKey || 'YOUR_API_KEY'}" "${executiveUrl}"`;
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">System</h1>
         <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Gateway branding, multicast network interface, HLS worker tuning, and FFmpeg toolchain status.
+          Branding, custom logo, Executive Metrics API &amp; Zabbix 8.0 monitoring, multicast network, and FFmpeg status.
         </p>
       </div>
 
@@ -85,18 +253,14 @@ export const SystemView: React.FC<Props> = ({ role, settings, health, onSave }) 
       {/* Toolchain Diagnostics */}
       <div className="gw-card p-5">
         <h2 className="text-sm font-semibold">Runtime &amp; Toolchain</h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+        <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-md border p-3" style={{ borderColor: 'var(--border)' }}>
             <div style={{ color: 'var(--text-muted)' }}>FFmpeg</div>
-            <div className="mt-1 font-semibold">
-              {health?.toolchain.ffmpeg ? 'Ready' : 'Missing'}
-            </div>
+            <div className="mt-1 font-semibold">{health?.toolchain.ffmpeg ? 'Ready' : 'Missing'}</div>
           </div>
           <div className="rounded-md border p-3" style={{ borderColor: 'var(--border)' }}>
             <div style={{ color: 'var(--text-muted)' }}>FFprobe</div>
-            <div className="mt-1 font-semibold">
-              {health?.toolchain.ffprobe ? 'Ready' : 'Missing'}
-            </div>
+            <div className="mt-1 font-semibold">{health?.toolchain.ffprobe ? 'Ready' : 'Missing'}</div>
           </div>
           <div className="rounded-md border p-3" style={{ borderColor: 'var(--border)' }}>
             <div style={{ color: 'var(--text-muted)' }}>Gateway uptime</div>
@@ -116,14 +280,256 @@ export const SystemView: React.FC<Props> = ({ role, settings, health, onSave }) 
         )}
       </div>
 
+      {/* Monitoring & Executive Dashboard API (Zabbix 8.0) */}
+      <div className="gw-card space-y-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">Executive Metrics API &amp; Zabbix 8.0 Monitoring</h2>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Read-only JSON &amp; Prometheus metrics endpoints for Executive Dashboards and Zabbix 8.0 HTTP Agent monitoring (including per-channel LLD).
+            </p>
+          </div>
+          <a
+            href="/api/metrics/zabbix-template.yaml"
+            download="template_headend_m3u_gateway_zbx8.yaml"
+            className="gw-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+          >
+            <Download className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+            Download Zabbix 8.0 template
+          </a>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium">Executive Dashboard &amp; Zabbix JSON URL</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={executiveUrl}
+                className="gw-input min-w-0 flex-1 px-2.5 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => handleCopy('exec-url', executiveUrl)}
+                className="gw-btn-secondary shrink-0 p-1.5"
+                title="Copy URL"
+              >
+                {copiedKey === 'exec-url' ? (
+                  <Check className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium">Prometheus Exposition URL</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={prometheusUrl}
+                className="gw-input min-w-0 flex-1 px-2.5 py-1.5 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => handleCopy('prom-url', prometheusUrl)}
+                className="gw-btn-secondary shrink-0 p-1.5"
+                title="Copy URL"
+              >
+                {copiedKey === 'prom-url' ? (
+                  <Check className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {isAdmin && metricsCfg && (
+          <div
+            className="space-y-3 rounded-md border p-4"
+            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex flex-wrap items-center gap-5 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  disabled={metricsBusy}
+                  checked={metricsCfg.enabled}
+                  onChange={(e) => handleToggleMetrics({ enabled: e.target.checked })}
+                />
+                Enable Metrics API
+              </label>
+
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={metricsBusy || !metricsCfg.enabled}
+                  checked={metricsCfg.allowUnauthenticated}
+                  onChange={(e) => handleToggleMetrics({ allowUnauthenticated: e.target.checked })}
+                />
+                Allow unauthenticated read-only LAN access (skip API key)
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-xs">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                  Read-only Metrics API Key
+                </div>
+                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {metricsCfg.hasApiKey
+                    ? `Active key: ${metricsCfg.apiKeyPrefix} (created ${
+                        metricsCfg.apiKeyUpdatedAt ? new Date(metricsCfg.apiKeyUpdatedAt).toLocaleString() : 'recently'
+                      })`
+                    : metricsCfg.envKeyConfigured
+                      ? 'Configured via METRICS_API_KEY environment variable.'
+                      : 'No API key generated yet. Generate one for Zabbix ({$HEADEND.API_KEY}) or Executive Dashboards.'}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={metricsBusy}
+                  onClick={handleRotateKey}
+                  className="gw-btn-primary px-3 py-1.5 text-xs"
+                >
+                  {metricsCfg.hasApiKey ? 'Rotate API key' : 'Generate API key'}
+                </button>
+                {metricsCfg.hasApiKey && (
+                  <button
+                    type="button"
+                    disabled={metricsBusy}
+                    onClick={handleRevokeKey}
+                    className="gw-btn-danger inline-flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Revoke
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {revealedKey && (
+              <div
+                className="rounded-md border p-3 text-xs"
+                style={{
+                  backgroundColor: 'var(--ok-bg)',
+                  borderColor: 'var(--ok-border)',
+                  color: 'var(--ok-text)',
+                }}
+              >
+                <div className="font-semibold">Copy your new read-only API key now (shown once):</div>
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={revealedKey}
+                    className="gw-input min-w-0 flex-1 px-2.5 py-1.5 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('new-api-key', revealedKey)}
+                    className="gw-btn-primary inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs"
+                  >
+                    {copiedKey === 'new-api-key' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedKey === 'new-api-key' ? 'Copied' : 'Copy key'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-1">
+              <div className="mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Example request (also accepts <code>Authorization: Bearer &lt;key&gt;</code>):
+              </div>
+              <div className="flex items-center gap-2">
+                <code
+                  className="min-w-0 flex-1 overflow-x-auto rounded border px-2.5 py-1.5 font-mono text-[11px]"
+                  style={{ backgroundColor: 'var(--bg-input)', borderColor: 'var(--border)' }}
+                >
+                  {curlExample}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('curl-cmd', curlExample)}
+                  className="gw-btn-secondary shrink-0 p-1.5"
+                  title="Copy curl command"
+                >
+                  {copiedKey === 'curl-cmd' ? (
+                    <Check className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
       <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Branding */}
+        {/* Branding & Custom Logo */}
         <div className="gw-card space-y-4 p-5">
           <div>
             <h2 className="text-sm font-semibold">Branding &amp; Sign-in Screen</h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Customize the title, subtitle, and security notice displayed in the sidebar and sign-in page.
+              Upload a custom logo and customize the title, subtitle, and notice displayed in the sidebar and sign-in page.
             </p>
+          </div>
+
+          {/* Logo Uploader */}
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 rounded-md border p-4"
+            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center gap-4">
+              <BrandMark size="lg" logoUrl={branding.logoUrl} />
+              <div>
+                <div className="text-xs font-semibold">Application logo</div>
+                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  PNG, JPEG, WebP, GIF, or SVG up to 2 MB. Square transparent PNG or SVG looks sharpest.
+                </div>
+              </div>
+            </div>
+
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                  onChange={handleLogoFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={logoBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="gw-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {logoBusy ? 'Uploading...' : 'Upload logo'}
+                </button>
+                {branding.logoUrl && (
+                  <button
+                    type="button"
+                    disabled={logoBusy}
+                    onClick={handleResetLogo}
+                    className="gw-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset to default
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

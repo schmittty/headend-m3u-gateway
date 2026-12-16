@@ -53,7 +53,7 @@ export const LoginView: React.FC<Props> = ({
       {/* Left branding hero canvas */}
       <div className="relative flex flex-1 flex-col justify-between p-8 sm:p-12 lg:p-14">
         <div className="max-w-xl">
-          <BrandMark size="lg" />
+          <BrandMark size="lg" logoUrl={branding.logoUrl} />
           <h1 className="mt-6 text-3xl font-bold tracking-tight sm:text-4xl">
             {branding.serverName}
           </h1>

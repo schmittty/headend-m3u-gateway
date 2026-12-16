@@ -129,8 +129,31 @@ export const api = {
     }),
   addTestPattern: () => jsonFetch<Channel>('/api/channels/add-test-pattern', { method: 'POST' }),
 
-  // Settings
+  // Settings & Branding Logo
   getSettings: () => jsonFetch<GatewaySettings>('/api/settings'),
   updateSettings: (patch: Partial<GatewaySettings>) =>
     jsonFetch<GatewaySettings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  uploadLogo: (dataUrl: string) =>
+    jsonFetch<{ branding: BrandingInfo }>('/api/settings/logo', {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl }),
+    }),
+  deleteLogo: () =>
+    jsonFetch<{ branding: BrandingInfo }>('/api/settings/logo', { method: 'DELETE' }),
+
+  // Executive Metrics API & Key Management (Admin)
+  getMetricsConfig: () => jsonFetch<import('./types').MetricsApiConfig>('/api/metrics/config'),
+  updateMetricsConfig: (patch: { enabled?: boolean; allowUnauthenticated?: boolean }) =>
+    jsonFetch<import('./types').MetricsApiConfig>('/api/metrics/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  rotateMetricsApiKey: () =>
+    jsonFetch<{ apiKey: string; config: import('./types').MetricsApiConfig }>('/api/metrics/key/rotate', {
+      method: 'POST',
+    }),
+  revokeMetricsApiKey: () =>
+    jsonFetch<{ config: import('./types').MetricsApiConfig }>('/api/metrics/key', {
+      method: 'DELETE',
+    }),
 };

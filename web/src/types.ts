@@ -9,6 +9,7 @@ export interface BrandingInfo {
   serverSubtitle: string;
   loginNotice: string;
   footerText: string;
+  logoUrl: string;
 }
 
 export interface Channel {
@@ -218,3 +219,13 @@ export interface TelemetrySnapshot {
   hourly24h: HourlyMetricPoint[];
   daily30d: DailyMetricPoint[];
 }
+
+export interface MetricsApiConfig {
+  enabled: boolean;
+  allowUnauthenticated: boolean;
+  hasApiKey: boolean;
+  apiKeyPrefix: string;
+  apiKeyUpdatedAt: string | null;
+  envKeyConfigured: boolean;
+}
+

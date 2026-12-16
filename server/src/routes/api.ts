@@ -126,6 +126,37 @@ export function createApiRouter(
     res.json(updated);
   });
 
+  router.post('/settings/logo', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    try {
+      const branding = store.saveCustomLogo(dataUrl);
+      activity.record({
+        level: 'info',
+        category: 'system',
+        actor: req.user!.username,
+        action: 'Custom logo uploaded',
+        detail: 'Updated application brand logo',
+        ip: getClientIp(req),
+      });
+      res.json({ branding });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save logo' });
+    }
+  });
+
+  router.delete('/settings/logo', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const branding = store.deleteCustomLogo();
+    activity.record({
+      level: 'info',
+      category: 'system',
+      actor: req.user!.username,
+      action: 'Custom logo reset',
+      detail: 'Restored default application brand logo',
+      ip: getClientIp(req),
+    });
+    res.json({ branding });
+  });
+
   router.get('/channels', (_req, res) => {
     const channels = store.listChannels();
     const statuses = streams.getAllStatuses();

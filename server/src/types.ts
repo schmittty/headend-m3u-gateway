@@ -40,6 +40,7 @@ export interface BrandingInfo {
   serverSubtitle: string;
   loginNotice: string;
   footerText: string;
+  logoUrl: string;
 }
 
 export interface StoreData {
@@ -218,4 +219,111 @@ export interface TelemetrySnapshot {
   hourly24h: HourlyMetricPoint[];
   daily30d: DailyMetricPoint[];
 }
+
+export interface MetricsApiConfig {
+  enabled: boolean;
+  allowUnauthenticated: boolean;
+  apiKeyHash: string;
+  apiKeyPrefix: string;
+  apiKeyUpdatedAt: string | null;
+}
+
+export interface PublicMetricsApiConfig {
+  enabled: boolean;
+  allowUnauthenticated: boolean;
+  hasApiKey: boolean;
+  apiKeyPrefix: string;
+  apiKeyUpdatedAt: string | null;
+  envKeyConfigured: boolean;
+}
+
+export interface ExecutiveChannelMetric {
+  id: string;
+  number: number;
+  name: string;
+  group: string;
+  profile: TranscodeProfile;
+  enabled: number;
+  alwaysOn: number;
+  state: StreamState;
+  stateCode: number; // 0=standby, 1=starting, 2=live, 3=error
+  hlsState: StreamState;
+  tsState: StreamState;
+  viewers: number;
+  hlsViewers: number;
+  tsViewers: number;
+  bitrateKbps: number;
+  bandwidthMbps: number;
+  fps: number;
+  lastError: string;
+}
+
+export interface ExecutiveMetricsResponse {
+  schemaVersion: string;
+  generatedAt: string;
+  service: {
+    name: string;
+    status: 'healthy' | 'degraded' | 'critical';
+    statusCode: number; // 0=healthy, 1=degraded, 2=critical
+    ok: number;
+    uptimeSeconds: number;
+    nodeVersion: string;
+    ffmpegReady: number;
+    ffprobeReady: number;
+    ffmpegVersion: string;
+    warningsCount: number;
+    errorsCount: number;
+    alerts: Array<{ id: string; level: 'warning' | 'error'; title: string; detail: string }>;
+  };
+  executive: {
+    watchingNow: number;
+    bandwidthNowMbps: number;
+    activeChannels: number;
+    enabledChannels: number;
+    totalChannels: number;
+    alwaysOnChannels: number;
+    erroredChannels: number;
+    channelAvailabilityPercent: number;
+    activeWorkers: number;
+    viewerHoursToday: number;
+    peakViewersToday: number;
+    dataSentTodayMb: number;
+    dataSentTodayGb: number;
+    peakViewers24h: number;
+    peakBandwidth24hMbps: number;
+    avgViewers24h: number;
+    dataSent24hGb: number;
+    viewerHours30d: number;
+    dataSent30dGb: number;
+    peakViewers30d: number;
+  };
+  host: {
+    cpuCores: number;
+    cpuPercent: number;
+    memoryUsedGb: number;
+    memoryTotalGb: number;
+    memoryPercent: number;
+    activeWorkers: number;
+    gpuAvailable: number;
+    gpuName: string;
+    gpuTempC: number;
+    gpuUtilizationPercent: number;
+    gpuMemoryPercent: number;
+  };
+  security: {
+    totalUsers: number;
+    localUsers: number;
+    adUsers: number;
+    adEnabled: number;
+    defaultAdminPasswordWarning: number;
+    failedLogins24h: number;
+    signIns24h: number;
+  };
+  channels: ExecutiveChannelMetric[];
+  series: {
+    hourly24h: HourlyMetricPoint[];
+    daily30d: DailyMetricPoint[];
+  };
+}
+
 

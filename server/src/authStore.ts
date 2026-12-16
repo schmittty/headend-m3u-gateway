@@ -3,7 +3,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
   ActiveDirectoryConfig,
+  MetricsApiConfig,
   PublicActiveDirectoryConfig,
+  PublicMetricsApiConfig,
   PublicUser,
   StoredUser,
   UserRole,
@@ -20,10 +22,19 @@ interface AuthStoreFile {
   version: number;
   users: StoredUser[];
   activeDirectory: ActiveDirectoryConfig;
+  metricsApi: MetricsApiConfig;
 }
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const SESSION_COOKIE_NAME = 'headend_session';
+
+const DEFAULT_METRICS_API_CONFIG: MetricsApiConfig = {
+  enabled: true,
+  allowUnauthenticated: false,
+  apiKeyHash: '',
+  apiKeyPrefix: '',
+  apiKeyUpdatedAt: null,
+};
 
 const DEFAULT_AD_CONFIG: ActiveDirectoryConfig = {
   enabled: false,
@@ -152,9 +163,13 @@ export class AuthStore {
           operatorGroups: normalizeGroupList(parsed.activeDirectory?.operatorGroups),
           viewerGroups: normalizeGroupList(parsed.activeDirectory?.viewerGroups),
         };
+        const metricsApi: MetricsApiConfig = {
+          ...DEFAULT_METRICS_API_CONFIG,
+          ...(parsed.metricsApi ?? {}),
+        };
         if (users.length > 0) {
           return {
-            data: { version: parsed.version ?? 1, users, activeDirectory: ad },
+            data: { version: parsed.version ?? 1, users, activeDirectory: ad, metricsApi },
             bootstrapped: false,
           };
         }
@@ -184,6 +199,7 @@ export class AuthStore {
       version: 1,
       users: [defaultAdmin],
       activeDirectory: { ...DEFAULT_AD_CONFIG },
+      metricsApi: { ...DEFAULT_METRICS_API_CONFIG },
     };
     this.saveAtomic(initial);
     return { data: initial, bootstrapped: true };
@@ -564,4 +580,73 @@ export class AuthStore {
     this.persist();
     return this.getActiveDirectoryConfigPublic();
   }
+
+  getMetricsApiConfigPublic(): PublicMetricsApiConfig {
+    const m = this.data.metricsApi ?? DEFAULT_METRICS_API_CONFIG;
+    return {
+      enabled: m.enabled,
+      allowUnauthenticated: m.allowUnauthenticated,
+      hasApiKey: Boolean(m.apiKeyHash),
+      apiKeyPrefix: m.apiKeyPrefix || '',
+      apiKeyUpdatedAt: m.apiKeyUpdatedAt || null,
+      envKeyConfigured: Boolean(process.env.METRICS_API_KEY && process.env.METRICS_API_KEY.trim().length > 0),
+    };
+  }
+
+  updateMetricsApiConfig(patch: { enabled?: boolean; allowUnauthenticated?: boolean }): PublicMetricsApiConfig {
+    const cur = this.data.metricsApi ?? { ...DEFAULT_METRICS_API_CONFIG };
+    this.data.metricsApi = {
+      ...cur,
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : cur.enabled,
+      allowUnauthenticated:
+        patch.allowUnauthenticated !== undefined ? Boolean(patch.allowUnauthenticated) : cur.allowUnauthenticated,
+    };
+    this.persist();
+    return this.getMetricsApiConfigPublic();
+  }
+
+  rotateMetricsApiKey(): { apiKey: string; config: PublicMetricsApiConfig } {
+    const apiKey = `hmg_${crypto.randomBytes(24).toString('base64url')}`;
+    const cur = this.data.metricsApi ?? { ...DEFAULT_METRICS_API_CONFIG };
+    this.data.metricsApi = {
+      ...cur,
+      apiKeyHash: sha256Hex(apiKey),
+      apiKeyPrefix: `${apiKey.slice(0, 12)}…`,
+      apiKeyUpdatedAt: new Date().toISOString(),
+    };
+    this.persist();
+    return { apiKey, config: this.getMetricsApiConfigPublic() };
+  }
+
+  revokeMetricsApiKey(): PublicMetricsApiConfig {
+    const cur = this.data.metricsApi ?? { ...DEFAULT_METRICS_API_CONFIG };
+    this.data.metricsApi = {
+      ...cur,
+      apiKeyHash: '',
+      apiKeyPrefix: '',
+      apiKeyUpdatedAt: null,
+    };
+    this.persist();
+    return this.getMetricsApiConfigPublic();
+  }
+
+  verifyMetricsApiKey(candidate: string | undefined): boolean {
+    if (!candidate || !candidate.trim()) return false;
+    const trimmed = candidate.trim();
+
+    const envKey = process.env.METRICS_API_KEY?.trim();
+    if (envKey) {
+      const a = Buffer.from(sha256Hex(trimmed), 'hex');
+      const b = Buffer.from(sha256Hex(envKey), 'hex');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+    }
+
+    const storedHash = this.data.metricsApi?.apiKeyHash;
+    if (!storedHash) return false;
+    const candBuf = Buffer.from(sha256Hex(trimmed), 'hex');
+    const storedBuf = Buffer.from(storedHash, 'hex');
+    if (candBuf.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(candBuf, storedBuf);
+  }
 }
+
