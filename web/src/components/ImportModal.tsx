@@ -55,21 +55,36 @@ export const ImportModal: React.FC<Props> = ({ onImported, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="gw-card max-h-[90vh] w-full max-w-3xl overflow-y-auto shadow-2xl">
+        <div
+          className="flex items-center justify-between border-b px-5 py-4"
+          style={{ borderColor: 'var(--border)' }}
+        >
           <div className="flex items-center gap-2">
-            <Upload className="h-4 w-4 text-sky-400" />
-            <h3 className="text-base font-semibold text-white">Bulk Import Channels (M3U or CSV)</h3>
+            <Upload className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />
+            <h3 className="text-sm font-semibold">Bulk Import Channels (M3U or CSV)</h3>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">
-            <X className="h-5 w-5" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 transition hover:opacity-80"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-4 p-5">
           {error && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-2 text-sm text-rose-200">
+            <div
+              className="rounded-md border px-3 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--danger-bg)',
+                borderColor: 'var(--danger-border)',
+                color: 'var(--danger-text)',
+              }}
+            >
               {error}
             </div>
           )}
@@ -82,17 +97,23 @@ export const ImportModal: React.FC<Props> = ({ onImported, onClose }) => {
               setPreview(null);
             }}
             placeholder={SAMPLE_PLACEHOLDER}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+            className="gw-input w-full p-3 font-mono text-xs"
           />
 
           {preview && preview.length > 0 && (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-              <div className="mb-2 text-xs font-semibold text-emerald-400">
+            <div
+              className="rounded-md border p-3"
+              style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border)' }}
+            >
+              <div className="mb-2 text-xs font-semibold" style={{ color: 'var(--accent-text)' }}>
                 Ready to import {preview.length} channel{preview.length === 1 ? '' : 's'}:
               </div>
               <div className="max-h-48 overflow-y-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-800 text-slate-400">
+                  <thead
+                    className="border-b"
+                    style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                  >
                     <tr>
                       <th className="py-1 pr-3">#</th>
                       <th className="py-1 pr-3">Name</th>
@@ -100,13 +121,19 @@ export const ImportModal: React.FC<Props> = ({ onImported, onClose }) => {
                       <th className="py-1">Source URL</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                     {preview.map((ch, idx) => (
                       <tr key={idx}>
-                        <td className="py-1 pr-3 font-mono text-slate-400">{ch.number ?? 'auto'}</td>
-                        <td className="py-1 pr-3 font-medium text-white">{ch.name}</td>
-                        <td className="py-1 pr-3">{ch.group || 'General'}</td>
-                        <td className="py-1 font-mono text-slate-400">{ch.sourceUrl}</td>
+                        <td className="py-1 pr-3 font-mono" style={{ color: 'var(--text-muted)' }}>
+                          {ch.number ?? 'auto'}
+                        </td>
+                        <td className="py-1 pr-3 font-medium">{ch.name}</td>
+                        <td className="py-1 pr-3" style={{ color: 'var(--text-secondary)' }}>
+                          {ch.group || 'General'}
+                        </td>
+                        <td className="py-1 font-mono" style={{ color: 'var(--text-muted)' }}>
+                          {ch.sourceUrl}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -115,29 +142,28 @@ export const ImportModal: React.FC<Props> = ({ onImported, onClose }) => {
             </div>
           )}
 
-          <div className="flex justify-end gap-2.5 border-t border-slate-800 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800"
-            >
+          <div
+            className="flex justify-end gap-2 border-t pt-4"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <button type="button" onClick={onClose} className="gw-btn-secondary px-3.5 py-2 text-xs">
               Cancel
             </button>
             <button
               type="button"
               disabled={busy || !text.trim()}
               onClick={handlePreview}
-              className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-sm font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-40"
+              className="gw-btn-secondary px-3.5 py-2 text-xs"
             >
-              Parse & Preview
+              Preview
             </button>
             <button
               type="button"
               disabled={busy || !text.trim()}
               onClick={handleImport}
-              className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
+              className="gw-btn-primary px-4 py-2 text-xs"
             >
-              {busy ? 'Importing...' : 'Import Channels'}
+              {busy ? 'Importing...' : `Import${preview ? ` (${preview.length})` : ''}`}
             </button>
           </div>
         </div>

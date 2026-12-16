@@ -4,8 +4,13 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { ConfigStore } from './store.js';
+import { AuthStore } from './authStore.js';
+import { ActivityLog } from './activityLog.js';
 import { StreamManager } from './streamManager.js';
+import { TelemetryCollector } from './telemetry.js';
+import { createSessionResolver } from './authMiddleware.js';
 import { createPlaylistRouter } from './routes/playlist.js';
+import { createAuthRouter } from './routes/auth.js';
 import { createApiRouter } from './routes/api.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,18 +23,37 @@ const HLS_DIR = process.env.HLS_DIR || '/tmp/headend-hls';
 
 const bootTimeMs = Date.now();
 const store = new ConfigStore(DATA_DIR);
+const authStore = new AuthStore(DATA_DIR);
+const activity = new ActivityLog(DATA_DIR);
 const streams = new StreamManager(store, HLS_DIR);
+const telemetry = new TelemetryCollector(DATA_DIR, store, streams);
+
+if (authStore.bootstrappedDefaultAdmin) {
+  activity.record({
+    level: 'warning',
+    category: 'system',
+    actor: 'system',
+    action: 'Default admin initialized',
+    detail: 'Created initial local admin account (username: admin). Change the password on first sign-in.',
+  });
+}
 
 const app = express();
 app.set('trust proxy', true);
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 
-// Streaming, M3U playlists, XMLTV EPG, and HDHomeRun endpoints
+// Open LAN playback endpoints: M3U playlists, XMLTV EPG, HLS/MPEG-TS streams, HDHomeRun
 app.use(createPlaylistRouter(store, streams));
 
-// Admin REST API
-app.use('/api', createApiRouter(store, streams, bootTimeMs));
+// Resolve authenticated session cookie for /api routes
+app.use('/api', createSessionResolver(authStore));
+
+// Authentication, Users/Roles, and Active Directory / LDAP endpoints
+app.use('/api', createAuthRouter(authStore, store, activity));
+
+// Protected Admin/Operator/Viewer Gateway API
+app.use('/api', createApiRouter(store, streams, authStore, activity, telemetry, bootTimeMs));
 
 // Serve built React frontend in production
 const webDistDir = path.resolve(__dirname, '../../web/dist');
@@ -48,11 +72,22 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`[headend-m3u-gateway] M3U (HLS):  http://localhost:${PORT}/playlist.m3u?format=hls`);
   console.log(`[headend-m3u-gateway] M3U (TS):   http://localhost:${PORT}/playlist.m3u?format=ts`);
   console.log(`[headend-m3u-gateway] XMLTV EPG:  http://localhost:${PORT}/epg.xml`);
+  if (authStore.bootstrappedDefaultAdmin) {
+    console.log('[headend-m3u-gateway] First-run local admin created (username: admin, password: INITIAL_ADMIN_PASSWORD or "admin")');
+  }
+  activity.record({
+    level: 'info',
+    category: 'system',
+    actor: 'system',
+    action: 'Gateway started',
+    detail: `Listening on http://${HOST}:${PORT}`,
+  });
   streams.bootAlwaysOnChannels();
 });
 
 function gracefulShutdown(signal: string) {
   console.log(`\n[headend-m3u-gateway] received ${signal}, stopping FFmpeg workers...`);
+  telemetry.shutdown();
   streams.shutdown();
   server.close(() => {
     process.exit(0);

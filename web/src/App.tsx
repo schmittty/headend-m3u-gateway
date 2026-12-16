@@ -1,134 +1,169 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Tv,
-  Plus,
-  Upload,
-  Settings,
-  Copy,
-  Check,
-  Play,
-  Square,
-  Pencil,
-  Trash2,
-  Activity,
-  Radio,
-  Users,
-  Search,
-  Sparkles,
-  AlertCircle,
-  CheckCircle2,
-  Cpu,
-} from 'lucide-react';
-import { api } from './api';
-import { copyTextToClipboard } from './clipboard';
-import type { Channel, ChannelRuntimeStatus, GatewaySettings, HealthInfo, ProbeResult } from './types';
-import { PlayerModal } from './components/PlayerModal';
+import { Menu, X } from 'lucide-react';
+import { api, setUnauthorizedHandler } from './api';
+import { useTheme, type ThemePreference } from './theme';
+import type {
+  ActivityEntry,
+  BrandingInfo,
+  Channel,
+  ChannelRuntimeStatus,
+  GatewaySettings,
+  HealthInfo,
+  ProbeResult,
+  PublicUser,
+  TelemetrySnapshot,
+} from './types';
+import { BrandMark } from './components/BrandMark';
+import { LoginView } from './components/LoginView';
+import { HomeView } from './components/HomeView';
+import { ChannelsView } from './components/ChannelsView';
+import { PlaylistsView } from './components/PlaylistsView';
+import { PeopleView } from './components/PeopleView';
+import { ActivityLogView } from './components/ActivityLogView';
+import { SystemView } from './components/SystemView';
 import { ChannelModal } from './components/ChannelModal';
 import { ImportModal } from './components/ImportModal';
-import { SettingsModal } from './components/SettingsModal';
+import { PlayerModal } from './components/PlayerModal';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 
-function profileLabel(profile: Channel['profile']): string {
-  if (profile === 'remux') return 'Remux (Copy)';
-  if (profile === 'transcode-720p') return 'H.264 720p';
-  return 'H.264 / AAC';
-}
+type NavTab = 'home' | 'channels' | 'playlists' | 'people' | 'activity' | 'system';
+
+const DEFAULT_BRANDING: BrandingInfo = {
+  serverName: 'Headend M3U Gateway',
+  serverSubtitle: 'On-premise IP headend to HLS & HTTP-TS distribution.',
+  loginNotice: 'Authorized staff only. Sign-ins are recorded.',
+  footerText: 'Headend M3U Gateway',
+};
 
 export default function App() {
+  const { preference: themePreference, setPreference: setThemePreference } = useTheme();
+
+  // Auth & branding state
+  const [authChecked, setAuthChecked] = useState(false);
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [branding, setBranding] = useState<BrandingInfo>(DEFAULT_BRANDING);
+  const [adEnabled, setAdEnabled] = useState(false);
+  const [adDomain, setAdDomain] = useState('');
+
+  // Navigation & shell state
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [livePaused, setLivePaused] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+
+  // Gateway data state
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [settings, setSettings] = useState<GatewaySettings | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [statuses, setStatuses] = useState<Record<string, ChannelRuntimeStatus>>({});
-  const [loading, setLoading] = useState(true);
+  const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
-  const [playlistGroup, setPlaylistGroup] = useState<string>('');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
+  // Modals & probe state
   const [previewChannel, setPreviewChannel] = useState<Channel | null>(null);
   const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
-
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeBanner, setProbeBanner] = useState<{ channel: Channel; result: ProbeResult } | null>(null);
 
-  const loadAll = useCallback(async () => {
+  useEffect(() => {
+    document.title = branding.serverName || 'Headend M3U Gateway';
+  }, [branding.serverName]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setUser(null);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  const checkAuth = useCallback(async () => {
     try {
-      const [h, chData, s] = await Promise.all([api.getHealth(), api.getChannels(), api.getSettings()]);
+      const me = await api.getMe();
+      setBranding(me.branding);
+      setAdEnabled(me.adEnabled);
+      setAdDomain(me.adDomain);
+      setUser(me.authenticated ? me.user : null);
+    } catch {
+      setUser(null);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
+
+  const loadAll = useCallback(async () => {
+    if (!user) return;
+    try {
+      const [h, t, chData, s, act] = await Promise.all([
+        api.getHealth(),
+        api.getTelemetry(),
+        api.getChannels(),
+        api.getSettings(),
+        api.getActivity({ limit: 30 }),
+      ]);
       setHealth(h);
+      setTelemetry(t);
       setChannels(chData.channels);
       setStatuses(chData.statuses);
       setSettings(s);
+      setBranding({
+        serverName: s.serverName,
+        serverSubtitle: s.serverSubtitle,
+        loginNotice: s.loginNotice,
+        footerText: s.footerText,
+      });
+      setActivities(act.entries);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach gateway backend');
-    } finally {
-      setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    if (user) {
+      loadAll();
+    }
+  }, [user, loadAll]);
 
-  // Poll live status every 4 seconds
+  // Live polling every 4 seconds unless paused
   useEffect(() => {
+    if (!user || livePaused) return;
     const timer = setInterval(async () => {
       try {
-        const [h, st] = await Promise.all([api.getHealth(), api.getStatuses()]);
+        const [h, t, st, act] = await Promise.all([
+          api.getHealth(),
+          api.getTelemetry(),
+          api.getStatuses(),
+          api.getActivity({ limit: 20 }),
+        ]);
         setHealth(h);
+        setTelemetry(t);
         setStatuses(st);
+        setActivities(act.entries);
       } catch {
-        // ignore transient poll errors
+        // ignore transient poll failures
       }
     }, 4000);
     return () => clearInterval(timer);
-  }, []);
+  }, [user, livePaused]);
 
   const baseUrl = settings?.publicBaseUrl || health?.baseUrl || window.location.origin;
-
-  const groups = useMemo(() => {
-    const set = new Set<string>();
-    for (const ch of channels) {
-      if (ch.group) set.add(ch.group);
-    }
-    return Array.from(set).sort();
-  }, [channels]);
-
-  const filteredChannels = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return channels.filter((ch) => {
-      if (selectedGroup !== 'ALL' && ch.group !== selectedGroup) return false;
-      if (!q) return true;
-      return (
-        ch.name.toLowerCase().includes(q) ||
-        String(ch.number).includes(q) ||
-        ch.group.toLowerCase().includes(q) ||
-        ch.sourceUrl.toLowerCase().includes(q)
-      );
-    });
-  }, [channels, search, selectedGroup]);
 
   const suggestedNumber = useMemo(() => {
     if (channels.length === 0) return 1;
     return Math.max(...channels.map((c) => c.number)) + 1;
   }, [channels]);
 
-  const groupQuery = playlistGroup ? `&group=${encodeURIComponent(playlistGroup)}` : '';
-  const hlsM3uUrl = `${baseUrl}/playlist.m3u?format=hls${groupQuery}`;
-  const tsM3uUrl = `${baseUrl}/playlist.m3u?format=ts${groupQuery}`;
-  const epgUrl = `${baseUrl}/epg.xml`;
-  const hdhrUrl = `${baseUrl}/hdhr`;
-
-  const copyToClipboard = async (key: string, value: string) => {
-    const ok = await copyTextToClipboard(value);
-    if (ok) {
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 1600);
-    }
+  const handleSignOut = async () => {
+    await api.logout().catch(() => {});
+    setUser(null);
+    setActiveTab('home');
   };
 
   const handleSaveChannel = async (data: Partial<Channel>) => {
@@ -167,441 +202,400 @@ export default function App() {
     await loadAll();
   };
 
-  const handleAddTestPattern = async () => {
-    await api.addTestPattern();
-    await loadAll();
+  const handleSaveSettings = async (patch: Partial<GatewaySettings>) => {
+    const updated = await api.updateSettings(patch);
+    setSettings(updated);
+    setBranding({
+      serverName: updated.serverName,
+      serverSubtitle: updated.serverSubtitle,
+      loginNotice: updated.loginNotice,
+      footerText: updated.footerText,
+    });
   };
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
-              <Tv className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-white">
-                {settings?.serverName || 'Headend M3U Gateway'}
-              </h1>
-              <p className="text-xs text-slate-400">
-                On-Premise IP Headend → HLS &amp; Unicast MPEG-TS M3U Distribution
-              </p>
-            </div>
-          </div>
+  if (!authChecked) {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center text-xs"
+        style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-muted)' }}
+      >
+        Loading...
+      </div>
+    );
+  }
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {health && (
-              <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      health.toolchain.ffmpeg ? 'bg-emerald-400' : 'bg-rose-500'
-                    }`}
-                  />
-                  <span className="text-slate-300">
-                    FFmpeg {health.toolchain.ffmpeg ? 'Ready' : 'Missing'}
-                  </span>
-                </span>
-                <span className="text-slate-700">|</span>
-                <span className="flex items-center gap-1 text-slate-300">
-                  <Radio className="h-3.5 w-3.5 text-sky-400" />
-                  {health.activeStreams} live
-                </span>
-                <span className="text-slate-700">|</span>
-                <span className="flex items-center gap-1 text-slate-300">
-                  <Users className="h-3.5 w-3.5 text-emerald-400" />
-                  {health.totalViewers} viewers
-                </span>
-              </div>
-            )}
+  if (!user) {
+    return (
+      <LoginView
+        branding={branding}
+        adEnabled={adEnabled}
+        adDomain={adDomain}
+        themePreference={themePreference}
+        onChangeTheme={setThemePreference}
+        onSuccess={(loggedInUser, newBranding) => {
+          setUser(loggedInUser);
+          setBranding(newBranding);
+        }}
+      />
+    );
+  }
 
-            <button
-              onClick={() => setShowSettingsModal(true)}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              Settings
-            </button>
+  const allNavItems: Array<{ id: NavTab; label: string; adminOnly?: boolean }> = [
+    { id: 'home', label: 'Home' },
+    { id: 'channels', label: 'Channels' },
+    { id: 'playlists', label: 'Playlists & EPG' },
+    { id: 'people', label: 'People', adminOnly: true },
+    { id: 'activity', label: 'Activity log' },
+    { id: 'system', label: 'System' },
+  ];
+  const navItems = allNavItems.filter((item) => !item.adminOnly || user.role === 'admin');
+
+  const host = telemetry?.host;
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col">
+      {/* Sidebar brand header */}
+      <div className="flex items-center justify-between gap-2 px-4 py-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BrandMark size="sm" />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold leading-tight">{branding.serverName}</div>
+            <div className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {branding.footerText || 'IPTV Gateway'}
+            </div>
           </div>
         </div>
-      </header>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          className="rounded p-1 lg:hidden"
+          style={{ color: 'var(--text-muted)' }}
+          aria-label="Close navigation"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        {error && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-sm text-rose-200">
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-            <span>{error}</span>
-          </div>
-        )}
+      {/* Primary navigation */}
+      <nav className="mt-1 space-y-0.5 px-2.5" aria-label="Main navigation">
+        {navItems.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className="flex w-full items-center rounded-md px-3 py-2 text-left text-xs font-medium transition"
+              style={{
+                backgroundColor: active ? 'var(--bg-nav-active)' : 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
 
-        {health && !health.toolchain.ffmpeg && (
-          <div className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-sm text-amber-200">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <div>
-              <strong>FFmpeg not detected on server PATH.</strong> Install FFmpeg or deploy via{' '}
-              <code className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-xs">docker compose up -d</code>{' '}
-              (which bundles FFmpeg automatically).
+      {/* Server load live telemetry */}
+      <div
+        className="mt-6 border-t px-4 pt-4 text-[11px]"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="font-medium" style={{ color: 'var(--text-muted)' }}>
+          Server load
+        </div>
+
+        <div className="mt-3 space-y-3">
+          <div>
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-secondary)' }}>
+                CPU · {host ? `${host.cpuCores} cores` : '—'}
+              </span>
+              <span className="font-semibold tabular-nums">{host ? `${host.cpuPercent}%` : '—'}</span>
             </div>
-          </div>
-        )}
-
-        {/* M3U Playlist & Device Distribution Card */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">TV &amp; Media Player M3U Endpoints</h2>
-              <p className="text-xs text-slate-400">
-                Paste these URLs into any standard M3U player on Apple TV, Roku, Android TV, Smart TVs, VLC, or Plex/Jellyfin.
-              </p>
-            </div>
-            {groups.length > 0 && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-400">Filter playlist by group:</span>
-                <select
-                  value={playlistGroup}
-                  onChange={(e) => setPlaylistGroup(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-white focus:border-sky-500 focus:outline-none"
-                >
-                  <option value="">All Groups</option>
-                  {groups.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            <UrlCopyCard
-              title="HLS M3U Playlist (Recommended)"
-              subtitle="Apple TV (UHF, IPTVX, VLC) · Roku · Smart TVs · Wi-Fi"
-              url={hlsM3uUrl}
-              copied={copiedKey === 'hls'}
-              onCopy={() => copyToClipboard('hls', hlsM3uUrl)}
-              accent="sky"
-            />
-            <UrlCopyCard
-              title="HTTP Unicast MPEG-TS M3U Playlist"
-              subtitle="Android TV (TiviMate, Televizo) · VLC · Kodi (lowest latency)"
-              url={tsM3uUrl}
-              copied={copiedKey === 'ts'}
-              onCopy={() => copyToClipboard('ts', tsM3uUrl)}
-              accent="emerald"
-            />
-            <UrlCopyCard
-              title="XMLTV Channel Guide (EPG)"
-              subtitle="Optional guide URL for M3U players"
-              url={epgUrl}
-              copied={copiedKey === 'epg'}
-              onCopy={() => copyToClipboard('epg', epgUrl)}
-              accent="slate"
-            />
-            <UrlCopyCard
-              title="HDHomeRun Emulation Tuner URL"
-              subtitle="Plex Live TV · Jellyfin · Emby · Channels DVR"
-              url={hdhrUrl}
-              copied={copiedKey === 'hdhr'}
-              onCopy={() => copyToClipboard('hdhr', hdhrUrl)}
-              accent="slate"
-            />
-          </div>
-        </section>
-
-        {/* Probe Result Banner */}
-        {probeBanner && (
-          <div className="rounded-xl border border-sky-500/40 bg-sky-950/40 p-4 text-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 font-semibold text-white">
-                  {probeBanner.result.reachable ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 text-amber-400" />
-                  )}
-                  FFprobe Result — CH {probeBanner.channel.number} {probeBanner.channel.name}
-                </div>
-                {probeBanner.result.reachable && (
-                  <div className="flex flex-wrap gap-3 font-mono text-xs text-slate-300">
-                    <span>Video: {probeBanner.result.videoCodec || 'n/a'}</span>
-                    <span>Audio: {probeBanner.result.audioCodec || 'n/a'}</span>
-                    {probeBanner.result.width && (
-                      <span>
-                        Resolution: {probeBanner.result.width}x{probeBanner.result.height}
-                        {probeBanner.result.isInterlaced ? ' (interlaced)' : 'p'}
-                      </span>
-                    )}
-                    {probeBanner.result.bitrateKbps && <span>Bitrate: {probeBanner.result.bitrateKbps} kbps</span>}
-                  </div>
-                )}
-                <p className="text-xs text-sky-200">{probeBanner.result.recommendationReason}</p>
-                {probeBanner.result.rawError && (
-                  <p className="font-mono text-[11px] text-amber-300">{probeBanner.result.rawError}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {probeBanner.result.reachable &&
-                  probeBanner.result.recommendedProfile !== probeBanner.channel.profile && (
-                    <button
-                      onClick={handleApplyRecommendedProfile}
-                      className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
-                    >
-                      Apply {profileLabel(probeBanner.result.recommendedProfile)}
-                    </button>
-                  )}
-                <button
-                  onClick={() => setProbeBanner(null)}
-                  className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Channel Controls & Table */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search channels or multicast IP..."
-                  className="w-64 rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-                />
-              </div>
-
-              <select
-                value={selectedGroup}
-                onChange={(e) => setSelectedGroup(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-200 focus:border-sky-500 focus:outline-none"
-              >
-                <option value="ALL">All Groups ({channels.length})</option>
-                {groups.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={handleAddTestPattern}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                title="Add a synthetic 720p SMPTE color bars channel to test TVs before headend hardware is installed"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                Add Test Pattern
-              </button>
-              <button
-                onClick={() => setShowImportModal(true)}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                <Upload className="h-3.5 w-3.5 text-sky-400" />
-                Bulk Import M3U/CSV
-              </button>
-              <button
-                onClick={() => {
-                  setEditingChannel(null);
-                  setShowAddModal(true);
+            <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bar-track)' }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.min(100, host?.cpuPercent ?? 0)}%`,
+                  backgroundColor: 'var(--accent)',
                 }}
-                className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
-              >
-                <Plus className="h-4 w-4" />
-                Add Channel
-              </button>
+              />
             </div>
           </div>
 
-          {loading ? (
-            <div className="p-10 text-center text-sm text-slate-400">Loading channels...</div>
-          ) : filteredChannels.length === 0 ? (
-            <div className="p-12 text-center">
-              <Tv className="mx-auto mb-3 h-10 w-10 text-slate-600" />
-              <h3 className="text-sm font-semibold text-white">No channels configured yet</h3>
-              <p className="mx-auto mt-1 max-w-md text-xs text-slate-400">
-                Add your IP headend multicast streams (e.g. Blonder Tongue, Exterity, Contemporary Research),
-                bulk-import an existing M3U/CSV list, or click <strong>Add Test Pattern</strong> to test your TVs immediately.
-              </p>
+          <div>
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Memory · {host ? `${host.memoryUsedGb}/${host.memoryTotalGb} GB` : '—'}
+              </span>
+              <span className="font-semibold tabular-nums">{host ? `${host.memoryPercent}%` : '—'}</span>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 bg-slate-950/60 text-xs uppercase tracking-wider text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3">#</th>
-                    <th className="px-4 py-3">Channel</th>
-                    <th className="px-4 py-3">Headend Input</th>
-                    <th className="px-4 py-3">Profile</th>
-                    <th className="px-4 py-3">Status &amp; Telemetry</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {filteredChannels.map((ch) => {
-                    const st = statuses[ch.id];
-                    const isLive = st?.hlsState === 'live' || st?.tsState === 'live';
-                    const isStarting = st?.hlsState === 'starting' || st?.tsState === 'starting';
-                    const isError = st?.hlsState === 'error' || st?.tsState === 'error';
+            <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bar-track)' }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.min(100, host?.memoryPercent ?? 0)}%`,
+                  backgroundColor: 'var(--accent)',
+                }}
+              />
+            </div>
+          </div>
 
-                    return (
-                      <tr key={ch.id} className={`hover:bg-slate-800/35 ${!ch.enabled ? 'opacity-50' : ''}`}>
-                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-slate-300">
-                          {ch.number}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2.5">
-                            {ch.logoUrl ? (
-                              <img
-                                src={ch.logoUrl}
-                                alt=""
-                                className="h-7 w-7 rounded bg-slate-800 object-contain p-0.5"
-                              />
-                            ) : (
-                              <div className="flex h-7 w-7 items-center justify-center rounded bg-slate-800 text-[10px] font-bold text-slate-400">
-                                {ch.number}
-                              </div>
-                            )}
-                            <div>
-                              <div className="font-medium text-white">
-                                {ch.name}
-                                {ch.alwaysOn && (
-                                  <span className="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
-                                    24/7
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-xs text-slate-400">{ch.group}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="max-w-xs px-4 py-3">
-                          <div className="truncate font-mono text-xs text-slate-300" title={ch.sourceUrl}>
-                            {ch.sourceUrl}
-                          </div>
-                          {ch.notes && <div className="truncate text-[11px] text-slate-500">{ch.notes}</div>}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
-                              ch.profile === 'remux'
-                                ? 'bg-slate-800 text-slate-300'
-                                : 'bg-indigo-500/15 text-indigo-300'
-                            }`}
-                          >
-                            <Cpu className="h-3 w-3" />
-                            {profileLabel(ch.profile)}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                isLive
-                                  ? 'bg-emerald-500/15 text-emerald-400'
-                                  : isStarting
-                                    ? 'bg-amber-500/15 text-amber-300'
-                                    : isError
-                                      ? 'bg-rose-500/15 text-rose-400'
-                                      : 'bg-slate-800 text-slate-400'
-                              }`}
-                            >
-                              <span
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  isLive
-                                    ? 'bg-emerald-400'
-                                    : isStarting
-                                      ? 'animate-pulse bg-amber-400'
-                                      : isError
-                                        ? 'bg-rose-400'
-                                        : 'bg-slate-500'
-                                }`}
-                              />
-                              {isLive ? 'LIVE' : isStarting ? 'STARTING' : isError ? 'ERROR' : 'STANDBY'}
-                            </span>
-                            {st && st.totalViewers > 0 && (
-                              <span className="text-slate-300">{st.totalViewers} watching</span>
-                            )}
-                          </div>
-                          {st && (st.bitrateKbps || st.fps) && (
-                            <div className="mt-0.5 font-mono text-[11px] text-slate-400">
-                              {st.bitrateKbps ? `${st.bitrateKbps} kbps` : ''}
-                              {st.bitrateKbps && st.fps ? ' · ' : ''}
-                              {st.fps ? `${st.fps} fps` : ''}
-                            </div>
-                          )}
-                          {isError && st?.lastError && (
-                            <div className="mt-0.5 max-w-[220px] truncate text-[11px] text-rose-300" title={st.lastError}>
-                              {st.lastError}
-                            </div>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              onClick={() => setPreviewChannel(ch)}
-                              className="rounded-lg bg-emerald-600/20 p-1.5 text-emerald-400 hover:bg-emerald-600/30"
-                              title="Preview live HLS in browser"
-                            >
-                              <Play className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => handleProbe(ch)}
-                              disabled={probingId === ch.id}
-                              className="rounded-lg bg-slate-800 p-1.5 text-sky-400 hover:bg-slate-700 disabled:opacity-40"
-                              title="Probe source codecs with FFprobe"
-                            >
-                              <Activity className={`h-4 w-4 ${probingId === ch.id ? 'animate-spin' : ''}`} />
-                            </button>
-                            {isLive || isStarting ? (
-                              <button
-                                onClick={async () => {
-                                  await api.stopChannel(ch.id);
-                                  await loadAll();
-                                }}
-                                className="rounded-lg bg-slate-800 p-1.5 text-amber-400 hover:bg-slate-700"
-                                title="Stop FFmpeg worker"
-                              >
-                                <Square className="h-4 w-4" />
-                              </button>
-                            ) : null}
-                            <button
-                              onClick={() => {
-                                setEditingChannel(ch);
-                                setShowAddModal(true);
-                              }}
-                              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
-                              title="Edit channel"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteChannel(ch)}
-                              className="rounded-lg bg-slate-800 p-1.5 text-rose-400 hover:bg-rose-950"
-                              title="Delete channel"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+          <div>
+            <div className="flex items-center justify-between">
+              <span style={{ color: 'var(--text-secondary)' }}>FFmpeg workers</span>
+              <span className="font-semibold tabular-nums">{host?.activeWorkers ?? 0}</span>
+            </div>
+            <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bar-track)' }}>
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.min(100, (host?.activeWorkers ?? 0) * 12)}%`,
+                  backgroundColor: 'var(--accent)',
+                }}
+              />
+            </div>
+          </div>
+
+          {host?.gpu && (
+            <div className="space-y-2.5 pt-1">
+              <div className="truncate font-semibold" title={host.gpu.name}>
+                {host.gpu.name}
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    GPU{host.gpu.tempC !== null ? ` · ${host.gpu.tempC} °C` : ''}
+                  </span>
+                  <span className="font-semibold tabular-nums">{host.gpu.utilizationPercent}%</span>
+                </div>
+                <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bar-track)' }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, host.gpu.utilizationPercent)}%`,
+                      backgroundColor: 'var(--accent)',
+                    }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    GPU memory · {host.gpu.memoryUsedGb}/{host.gpu.memoryTotalGb} GB
+                  </span>
+                  <span className="font-semibold tabular-nums">{host.gpu.memoryPercent}%</span>
+                </div>
+                <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bar-track)' }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, host.gpu.memoryPercent)}%`,
+                      backgroundColor: 'var(--accent)',
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           )}
-        </section>
-      </main>
+        </div>
+      </div>
 
+      {/* Footer: Appearance, User Info, Actions */}
+      <div
+        className="mt-auto space-y-2.5 border-t px-4 py-4 text-[11px]"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="sidebar-theme" style={{ color: 'var(--text-secondary)' }}>
+            Appearance
+          </label>
+          <select
+            id="sidebar-theme"
+            value={themePreference}
+            onChange={(e) => setThemePreference(e.target.value as ThemePreference)}
+            className="gw-input px-2 py-1 text-[11px]"
+          >
+            <option value="system">Match system</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </div>
+
+        <div className="truncate" style={{ color: 'var(--text-secondary)' }}>
+          Signed in as <strong style={{ color: 'var(--text-primary)' }}>{user.username}</strong> ({user.role})
+        </div>
+
+        <div className="flex flex-col items-start gap-1.5 pt-0.5">
+          {user.source === 'local' && (
+            <button
+              type="button"
+              onClick={() => setShowChangePassword(true)}
+              className="gw-btn-secondary px-2.5 py-1 text-[11px]"
+            >
+              Change password
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="gw-btn-secondary px-2.5 py-1 text-[11px]"
+          >
+            Sign out
+          </button>
+          <button
+            type="button"
+            onClick={() => setLivePaused((p) => !p)}
+            className="gw-btn-secondary px-2.5 py-1 text-[11px]"
+          >
+            {livePaused ? 'Resume live updates' : 'Pause live updates'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      className="flex min-h-screen"
+      style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
+    >
+      {/* Desktop persistent sidebar */}
+      <aside
+        className="hidden w-[224px] shrink-0 border-r lg:block"
+        style={{ backgroundColor: 'var(--bg-sidebar)', borderColor: 'var(--border)' }}
+      >
+        <div className="sticky top-0 h-screen overflow-y-auto">{sidebarContent}</div>
+      </aside>
+
+      {/* Mobile slide-over sidebar */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside
+            className="relative z-10 h-full w-64 border-r shadow-2xl"
+            style={{ backgroundColor: 'var(--bg-sidebar)', borderColor: 'var(--border)' }}
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main workspace */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile top header */}
+        <header
+          className="flex items-center justify-between border-b px-4 py-3 lg:hidden"
+          style={{ backgroundColor: 'var(--bg-sidebar)', borderColor: 'var(--border)' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="gw-btn-secondary p-1.5"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <BrandMark size="sm" />
+            <span className="text-sm font-bold">{branding.serverName}</span>
+          </div>
+          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {user.username} ({user.role})
+          </span>
+        </header>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-6 sm:px-8 sm:py-7">
+          {error && (
+            <div
+              className="mb-5 rounded-lg border px-4 py-2.5 text-xs"
+              style={{
+                backgroundColor: 'var(--danger-bg)',
+                borderColor: 'var(--danger-border)',
+                color: 'var(--danger-text)',
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          {activeTab === 'home' && (
+            <HomeView
+              health={health}
+              telemetry={telemetry}
+              channels={channels}
+              statuses={statuses}
+              activities={activities}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onPreviewChannel={(ch) => setPreviewChannel(ch)}
+            />
+          )}
+
+          {activeTab === 'channels' && (
+            <ChannelsView
+              role={user.role}
+              baseUrl={baseUrl}
+              channels={channels}
+              statuses={statuses}
+              probingId={probingId}
+              probeBanner={probeBanner}
+              onDismissProbe={() => setProbeBanner(null)}
+              onApplyRecommendedProfile={handleApplyRecommendedProfile}
+              onAddChannel={() => {
+                setEditingChannel(null);
+                setShowAddModal(true);
+              }}
+              onImportChannels={() => setShowImportModal(true)}
+              onAddTestPattern={async () => {
+                await api.addTestPattern();
+                await loadAll();
+              }}
+              onPreviewChannel={(ch) => setPreviewChannel(ch)}
+              onEditChannel={(ch) => {
+                setEditingChannel(ch);
+                setShowAddModal(true);
+              }}
+              onDeleteChannel={handleDeleteChannel}
+              onStartChannel={async (ch) => {
+                await api.startChannel(ch.id);
+                await loadAll();
+              }}
+              onStopChannel={async (ch) => {
+                await api.stopChannel(ch.id);
+                await loadAll();
+              }}
+              onProbeChannel={handleProbe}
+            />
+          )}
+
+          {activeTab === 'playlists' && <PlaylistsView baseUrl={baseUrl} channels={channels} />}
+
+          {activeTab === 'people' && user.role === 'admin' && (
+            <PeopleView currentUserId={user.id} />
+          )}
+
+          {activeTab === 'activity' && <ActivityLogView />}
+
+          {activeTab === 'system' && settings && (
+            <SystemView
+              role={user.role}
+              settings={settings}
+              health={health}
+              onSave={handleSaveSettings}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
       {previewChannel && (
         <PlayerModal
           channel={previewChannel}
@@ -623,68 +617,24 @@ export default function App() {
       )}
 
       {showImportModal && (
-        <ImportModal
-          onImported={loadAll}
-          onClose={() => setShowImportModal(false)}
-        />
+        <ImportModal onImported={loadAll} onClose={() => setShowImportModal(false)} />
       )}
 
-      {showSettingsModal && settings && (
-        <SettingsModal
-          settings={settings}
-          onSave={async (patch) => {
-            await api.updateSettings(patch);
-            await loadAll();
+      {(showChangePassword || (user.source === 'local' && user.mustChangePassword)) && (
+        <ChangePasswordModal
+          forced={user.source === 'local' && user.mustChangePassword}
+          onUpdated={(updatedUser) => {
+            setUser(updatedUser);
+            setShowChangePassword(false);
+            loadAll();
           }}
-          onClose={() => setShowSettingsModal(false)}
+          onClose={
+            user.source === 'local' && user.mustChangePassword
+              ? undefined
+              : () => setShowChangePassword(false)
+          }
         />
       )}
     </div>
   );
 }
-
-interface UrlCopyCardProps {
-  title: string;
-  subtitle: string;
-  url: string;
-  copied: boolean;
-  onCopy: () => void;
-  accent: 'sky' | 'emerald' | 'slate';
-}
-
-const UrlCopyCard: React.FC<UrlCopyCardProps> = ({ title, subtitle, url, copied, onCopy, accent }) => {
-  const borderClass =
-    accent === 'sky'
-      ? 'border-sky-500/30'
-      : accent === 'emerald'
-        ? 'border-emerald-500/30'
-        : 'border-slate-800';
-
-  return (
-    <div className={`flex items-center justify-between gap-3 rounded-lg border ${borderClass} bg-slate-950/70 p-3`}>
-      <div className="min-w-0">
-        <div className="text-xs font-semibold text-white">{title}</div>
-        <div className="text-[11px] text-slate-400">{subtitle}</div>
-        <div className="mt-1 truncate font-mono text-xs text-sky-300" title={url}>
-          {url}
-        </div>
-      </div>
-      <button
-        onClick={onCopy}
-        className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-      >
-        {copied ? (
-          <>
-            <Check className="h-3.5 w-3.5 text-emerald-400" />
-            Copied
-          </>
-        ) : (
-          <>
-            <Copy className="h-3.5 w-3.5" />
-            Copy
-          </>
-        )}
-      </button>
-    </div>
-  );
-};

@@ -2,6 +2,189 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-app: #f3f7f8;
+  --bg-sidebar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f5f9fa;
+  --bg-nav-active: #e6f3f1;
+  --bg-input: #ffffff;
+  --bg-subtle: #edf3f5;
+  --bg-login-panel: #ffffff;
+  --border: #d5e1e5;
+  --border-subtle: #e5eef1;
+  --text-primary: #0b1c23;
+  --text-secondary: #435c66;
+  --text-muted: #69818b;
+  --accent: #0f7f72;
+  --accent-hover: #0c6a5f;
+  --accent-text: #0b7a6d;
+  --accent-soft: rgba(15, 127, 114, 0.12);
+  --accent-border: rgba(15, 127, 114, 0.3);
+  --focus-ring: #d97706;
+  --bar-track: #e1ecef;
+  --chart-grid: #e3edf0;
+  --chart-line: #0f8c7d;
+  --chart-bar: #0f8c7d;
+  --status-live: #0d9488;
+  --status-warn: #d97706;
+  --status-err: #dc2626;
+  --status-idle: #7b939c;
+  --danger-bg: rgba(220, 38, 38, 0.08);
+  --danger-border: rgba(220, 38, 38, 0.3);
+  --danger-text: #b91c1c;
+  --warn-bg: rgba(217, 119, 6, 0.1);
+  --warn-border: rgba(217, 119, 6, 0.32);
+  --warn-text: #92400e;
+  --ok-bg: rgba(13, 148, 136, 0.1);
+  --ok-border: rgba(13, 148, 136, 0.32);
+  --ok-text: #0f766e;
+}
+
+.dark,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-app: #061217;
+  --bg-sidebar: #09181e;
+  --bg-surface: #0c1d24;
+  --bg-surface-hover: #10252e;
+  --bg-nav-active: #142a33;
+  --bg-input: #08151b;
+  --bg-subtle: #0e2129;
+  --bg-login-panel: #0d1f26;
+  --border: #19313b;
+  --border-subtle: #12262f;
+  --text-primary: #edf5f7;
+  --text-secondary: #98afb7;
+  --text-muted: #6c858e;
+  --accent: #1d8f82;
+  --accent-hover: #187a6f;
+  --accent-text: #2cc2b0;
+  --accent-soft: rgba(29, 143, 130, 0.16);
+  --accent-border: rgba(44, 194, 176, 0.32);
+  --focus-ring: #eab308;
+  --bar-track: #142932;
+  --chart-grid: #152b34;
+  --chart-line: #23b5a4;
+  --chart-bar: #1ea898;
+  --status-live: #23b5a4;
+  --status-warn: #f59e0b;
+  --status-err: #f87171;
+  --status-idle: #647c85;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --danger-border: rgba(248, 113, 113, 0.35);
+  --danger-text: #fca5a5;
+  --warn-bg: rgba(245, 158, 11, 0.13);
+  --warn-border: rgba(245, 158, 11, 0.35);
+  --warn-text: #fcd34d;
+  --ok-bg: rgba(35, 181, 164, 0.13);
+  --ok-border: rgba(35, 181, 164, 0.35);
+  --ok-text: #5eead4;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.gw-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+}
+
+.gw-input {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 0.4375rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.gw-input::placeholder {
+  color: var(--text-muted);
+}
+
+.gw-input:focus {
+  outline: none;
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+.gw-btn-primary {
+  background-color: var(--accent);
+  color: #ffffff;
+  border: 1px solid transparent;
+  border-radius: 0.4375rem;
+  font-weight: 600;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.gw-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.gw-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gw-btn-secondary {
+  background-color: transparent;
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 0.4375rem;
+  font-weight: 500;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.gw-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+}
+
+.gw-btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gw-btn-danger {
+  background-color: var(--danger-bg);
+  color: var(--danger-text);
+  border: 1px solid var(--danger-border);
+  border-radius: 0.4375rem;
+  font-weight: 500;
+  transition: opacity 0.15s ease;
+}
+
+.gw-btn-danger:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+.gw-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.gw-link:hover {
+  opacity: 0.85;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
 }
