@@ -1,12 +1,38 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface Props {
   size?: 'sm' | 'lg';
+  logoUrl?: string;
 }
 
-export const BrandMark: React.FC<Props> = ({ size = 'sm' }) => {
+export const BrandMark: React.FC<Props> = ({ size = 'sm', logoUrl }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [logoUrl]);
+
   const dim = size === 'lg' ? 'h-14 w-14 rounded-2xl' : 'h-8 w-8 rounded-lg';
   const svgSize = size === 'lg' ? 30 : 18;
+
+  if (logoUrl && !imgFailed) {
+    return (
+      <div
+        className={`flex shrink-0 items-center justify-center overflow-hidden border ${dim}`}
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border)',
+        }}
+      >
+        <img
+          src={logoUrl}
+          alt="Application logo"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-contain p-1"
+        />
+      </div>
+    );
+  }
 
   return (
     <div

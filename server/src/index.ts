@@ -11,6 +11,7 @@ import { TelemetryCollector } from './telemetry.js';
 import { createSessionResolver } from './authMiddleware.js';
 import { createPlaylistRouter } from './routes/playlist.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createMetricsRouter } from './routes/metrics.js';
 import { createApiRouter } from './routes/api.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -43,6 +44,22 @@ app.set('trust proxy', true);
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '5mb' }));
 
+// Public custom logo asset (displayed on sign-in screen and sidebar)
+app.get('/branding/logo', (_req, res) => {
+  const logo = store.getCustomLogoFile();
+  if (!logo) {
+    res.status(404).end();
+    return;
+  }
+  res.setHeader('Content-Type', logo.contentType);
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (logo.contentType === 'image/svg+xml') {
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+  }
+  res.sendFile(logo.filePath);
+});
+
 // Open LAN playback endpoints: M3U playlists, XMLTV EPG, HLS/MPEG-TS streams, HDHomeRun
 app.use(createPlaylistRouter(store, streams));
 
@@ -52,6 +69,9 @@ app.use('/api', createSessionResolver(authStore));
 // Authentication, Users/Roles, and Active Directory / LDAP endpoints
 app.use('/api', createAuthRouter(authStore, store, activity));
 
+// Executive Dashboard Metrics API, Prometheus exporter, and Zabbix 8.0 template
+app.use('/api', createMetricsRouter(store, streams, authStore, activity, telemetry, bootTimeMs));
+
 // Protected Admin/Operator/Viewer Gateway API
 app.use('/api', createApiRouter(store, streams, authStore, activity, telemetry, bootTimeMs));
 
@@ -60,7 +80,12 @@ const webDistDir = path.resolve(__dirname, '../../web/dist');
 if (fs.existsSync(webDistDir)) {
   app.use(express.static(webDistDir));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/streams') || req.path.startsWith('/hdhr')) {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/streams') ||
+      req.path.startsWith('/hdhr') ||
+      req.path.startsWith('/branding')
+    ) {
       return next();
     }
     res.sendFile(path.join(webDistDir, 'index.html'));

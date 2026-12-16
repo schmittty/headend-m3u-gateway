@@ -12,6 +12,7 @@ export default defineConfig({
       '/playlist.m3u8': 'http://localhost:8888',
       '/epg.xml': 'http://localhost:8888',
       '/hdhr': 'http://localhost:8888',
+      '/branding': 'http://localhost:8888',
     },
   },
 });

@@ -28,12 +28,24 @@ export function slugifyId(name: string, number: number): string {
   return `${number}-${base || 'ch'}-${suffix}`;
 }
 
+const ALLOWED_LOGO_TYPES: Record<string, { ext: string; contentType: string }> = {
+  'image/png': { ext: 'png', contentType: 'image/png' },
+  'image/jpeg': { ext: 'jpg', contentType: 'image/jpeg' },
+  'image/webp': { ext: 'webp', contentType: 'image/webp' },
+  'image/gif': { ext: 'gif', contentType: 'image/gif' },
+  'image/svg+xml': { ext: 'svg', contentType: 'image/svg+xml' },
+};
+
+const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
+
 export class ConfigStore {
+  private readonly dataDir: string;
   private readonly filePath: string;
   private data: StoreData;
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true });
+    this.dataDir = dataDir;
     this.filePath = path.join(dataDir, 'channels.json');
     this.data = this.load();
   }
@@ -77,17 +89,83 @@ export class ConfigStore {
     this.saveAtomic(this.data);
   }
 
+  getCustomLogoFile(): { filePath: string; contentType: string; mtimeMs: number } | null {
+    for (const info of Object.values(ALLOWED_LOGO_TYPES)) {
+      const candidate = path.join(this.dataDir, `custom-logo.${info.ext}`);
+      if (fs.existsSync(candidate)) {
+        try {
+          const stat = fs.statSync(candidate);
+          return { filePath: candidate, contentType: info.contentType, mtimeMs: Math.floor(stat.mtimeMs) };
+        } catch {
+          // ignore race
+        }
+      }
+    }
+    return null;
+  }
+
+  saveCustomLogo(dataUrl: string): BrandingInfo {
+    const match = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+    if (!match) {
+      throw new Error('Invalid image format. Upload a PNG, JPEG, WebP, GIF, or SVG image.');
+    }
+    const mime = match[1].toLowerCase();
+    const spec = ALLOWED_LOGO_TYPES[mime];
+    if (!spec) {
+      throw new Error(`Unsupported image type "${mime}". Allowed: PNG, JPEG, WebP, GIF, SVG.`);
+    }
+
+    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (buf.length === 0) {
+      throw new Error('Uploaded image file is empty.');
+    }
+    if (buf.length > MAX_LOGO_BYTES) {
+      throw new Error('Logo image must be 2 MB or smaller.');
+    }
+
+    // Basic safety check for SVG uploads (reject inline <script> tags)
+    if (mime === 'image/svg+xml') {
+      const text = buf.toString('utf-8');
+      if (/<script\b/i.test(text) || /\bon\w+\s*=/i.test(text)) {
+        throw new Error('SVG files containing scripts or event handlers are not allowed.');
+      }
+    }
+
+    this.deleteCustomLogo();
+    const target = path.join(this.dataDir, `custom-logo.${spec.ext}`);
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, target);
+    return this.getBranding();
+  }
+
+  deleteCustomLogo(): BrandingInfo {
+    for (const info of Object.values(ALLOWED_LOGO_TYPES)) {
+      const candidate = path.join(this.dataDir, `custom-logo.${info.ext}`);
+      if (fs.existsSync(candidate)) {
+        try {
+          fs.unlinkSync(candidate);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return this.getBranding();
+  }
+
   getSettings(): GatewaySettings {
     return { ...this.data.settings };
   }
 
   getBranding(): BrandingInfo {
     const s = this.data.settings;
+    const logo = this.getCustomLogoFile();
     return {
       serverName: s.serverName || DEFAULT_SETTINGS.serverName,
       serverSubtitle: s.serverSubtitle ?? DEFAULT_SETTINGS.serverSubtitle,
       loginNotice: s.loginNotice ?? DEFAULT_SETTINGS.loginNotice,
       footerText: s.footerText ?? DEFAULT_SETTINGS.footerText,
+      logoUrl: logo ? `/branding/logo?v=${logo.mtimeMs}` : '',
     };
   }
 

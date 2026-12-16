@@ -1,0 +1,892 @@
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 0f1ecc388bf3473ab3da6455b1c216f2
+      template: 'Headend M3U Gateway by HTTP'
+      name: 'Headend M3U Gateway by HTTP'
+      description: |
+        Monitors Headend M3U Gateway via its Executive Metrics HTTP JSON API (/api/metrics/executive).
+        Collects service health, FFmpeg/FFprobe availability, concurrent viewers, bandwidth, 24h/30d executive roll-ups, host CPU/memory load, security events, and per-channel Low-Level Discovery (LLD) metrics in a single bulk HTTP poll.
+
+        Setup:
+        1. In Headend M3U Gateway, open System -> Monitoring & Executive API and click "Generate API key" (or enable unauthenticated LAN access).
+        2. Link this template to your gateway host in Zabbix 8.0.
+        3. Configure host macros {$HEADEND.HOST}, {$HEADEND.PORT} (default 8888), {$HEADEND.SCHEME} (http/https), and {$HEADEND.API_KEY}.
+      wizard_ready: 'YES'
+      readme: |
+        ## Overview
+
+        Agentless Zabbix 8.0 monitoring template for **Headend M3U Gateway**. Polls `/api/metrics/executive` once per minute via HTTP Agent and extracts all executive KPIs, host telemetry, security counters, and per-channel LLD metrics as dependent items.
+
+        ## Setup
+
+        1. Sign in to Headend M3U Gateway as an **Admin** and open **System → Monitoring & Executive API**.
+        2. Click **Generate API key** and copy the `hmg_...` key.
+        3. Link **Headend M3U Gateway by HTTP** to your host and set:
+           - `{$HEADEND.HOST}` — Gateway hostname or IP (defaults to `{HOST.CONN}`)
+           - `{$HEADEND.PORT}` — Gateway HTTP port (default `8888`)
+           - `{$HEADEND.SCHEME}` — `http` or `https`
+           - `{$HEADEND.API_KEY}` — Your read-only API key (leave empty only if unauthenticated LAN access is enabled)
+      vendor:
+        name: 'Headend M3U Gateway'
+        version: 8.0-1
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: b08940d4fe5347598f015ae52bc3e09b
+          name: 'Get executive metrics'
+          type: HTTP_AGENT
+          key: headend.metrics.raw
+          delay: '{$HEADEND.POLL_INTERVAL}'
+          history: '0'
+          value_type: TEXT
+          description: 'Master HTTP agent item that fetches the full /api/metrics/executive JSON payload.'
+          timeout: 10s
+          url: '{$HEADEND.SCHEME}://{$HEADEND.HOST}:{$HEADEND.PORT}/api/metrics/executive'
+          status_codes: '200'
+          headers:
+            - name: X-API-Key
+              value: '{$HEADEND.API_KEY}'
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 230f4099c9ce44d5ae2eea26ec8155b8
+              expression: 'nodata(/Headend M3U Gateway by HTTP/headend.metrics.raw,3m)=1'
+              name: 'Headend Gateway: Metrics API is unreachable'
+              priority: HIGH
+              description: 'No metrics payload has been received from /api/metrics/executive for 3 minutes.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 6f660547cc284d32ab9d0d1d76917a5f
+          name: 'Service availability'
+          type: DEPENDENT
+          key: headend.service.ok
+          description: 'Whether the gateway service is responding (1 = Up, 0 = Down).'
+          valuemap:
+            name: 'Headend boolean ready'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.ok
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 10m
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+        - uuid: 19df37bb16514824a73710f835853fd4
+          name: 'Service health status'
+          type: DEPENDENT
+          key: headend.service.status
+          description: 'Overall gateway health status (0 = Healthy, 1 = Degraded, 2 = Critical).'
+          valuemap:
+            name: 'Headend service health'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.statusCode
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 10m
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+          triggers:
+            - uuid: 392dd485cbb94f5296a1618ca96ca425
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.service.status)=2'
+              name: 'Headend Gateway: Service status is Critical'
+              priority: HIGH
+              description: 'Gateway health status is Critical (FFmpeg missing or all enabled channels errored).'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 184a31534223411782c4f99c52177801
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.service.status)=1'
+              name: 'Headend Gateway: Service status is Degraded'
+              priority: WARNING
+              description: 'Gateway has active warnings or degraded streams.'
+              dependencies:
+                - name: 'Headend Gateway: Service status is Critical'
+                  expression: 'last(/Headend M3U Gateway by HTTP/headend.service.status)=2'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: a8cf1aac21674813aafd37cca59800e7
+          name: 'Service uptime'
+          type: DEPENDENT
+          key: headend.service.uptime
+          units: uptime
+          description: 'Headend M3U Gateway process uptime.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.uptimeSeconds
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+        - uuid: 6d7bc2ba473e44568acffcab0230adfb
+          name: 'FFmpeg toolchain ready'
+          type: DEPENDENT
+          key: headend.service.ffmpeg_ready
+          description: 'Whether FFmpeg is installed and executable (1 = Ready, 0 = Missing).'
+          valuemap:
+            name: 'Headend boolean ready'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.ffmpegReady
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 10m
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+          triggers:
+            - uuid: ff9e80b43c3a4fae80cf7d43fb728f28
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.service.ffmpeg_ready)=0'
+              name: 'Headend Gateway: FFmpeg binary is missing'
+              priority: HIGH
+              description: 'FFmpeg is unavailable on the gateway host; streams cannot start.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: bb397b179552448eaaf68c64b59ca98e
+          name: 'FFprobe toolchain ready'
+          type: DEPENDENT
+          key: headend.service.ffprobe_ready
+          description: 'Whether FFprobe is installed and executable (1 = Ready, 0 = Missing).'
+          valuemap:
+            name: 'Headend boolean ready'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.ffprobeReady
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 10m
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+          triggers:
+            - uuid: 31e6c36b8a914de2a2083a753c58c6fa
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.service.ffprobe_ready)=0'
+              name: 'Headend Gateway: FFprobe binary is missing'
+              priority: WARNING
+              description: 'FFprobe is unavailable; stream codec analysis will fail.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 247f9e6121604c6f9fb6af82ba334fc2
+          name: 'Active warnings count'
+          type: DEPENDENT
+          key: headend.service.warnings
+          description: 'Number of active gateway warnings.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.warningsCount
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+        - uuid: 897d51919b8847c0ab6246dc075a2727
+          name: 'Active errors count'
+          type: DEPENDENT
+          key: headend.service.errors
+          description: 'Number of active gateway errors.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.service.errorsCount
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: health
+        - uuid: c63c51952ec54b45ade720a4d88d1437
+          name: 'Viewers watching now'
+          type: DEPENDENT
+          key: headend.executive.watching_now
+          description: 'Total concurrent viewers across all HLS and MPEG-TS channels.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.watchingNow
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: b7463abe91c141dbba9d2c24d5109016
+          name: 'Current estimated bandwidth'
+          type: DEPENDENT
+          key: headend.executive.bandwidth_mbps
+          value_type: FLOAT
+          units: Mbps
+          description: 'Estimated aggregate outbound streaming bandwidth in Mbps.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.bandwidthNowMbps
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+          triggers:
+            - uuid: b86a7883f3cc492cb15bf9bf24f2edfa
+              expression: 'min(/Headend M3U Gateway by HTTP/headend.executive.bandwidth_mbps,5m)>{$HEADEND.BW.MAX.WARN}'
+              name: 'Headend Gateway: Outbound bandwidth exceeds {$HEADEND.BW.MAX.WARN} Mbps'
+              priority: WARNING
+              description: 'Estimated outbound streaming bandwidth has remained above threshold for 5 minutes.'
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: fb89a02ee8ae45f0adf4f6cfdc6fa9d2
+          name: 'Active live channels'
+          type: DEPENDENT
+          key: headend.executive.channels_active
+          description: 'Number of channels currently live.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.activeChannels
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: a3fbe7829b1a417088421f08a460f176
+          name: 'Enabled channels'
+          type: DEPENDENT
+          key: headend.executive.channels_enabled
+          description: 'Total enabled channels published in M3U playlists.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.enabledChannels
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: 9a7413986aba4e42ab48d4cf7efc5960
+          name: 'Total configured channels'
+          type: DEPENDENT
+          key: headend.executive.channels_total
+          description: 'Total configured channels on the gateway.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.totalChannels
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: 0141748a07cb41e0bf0da3c8635bf690
+          name: 'Errored channels'
+          type: DEPENDENT
+          key: headend.executive.channels_errored
+          description: 'Number of channels currently in an FFmpeg error state.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.erroredChannels
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+          triggers:
+            - uuid: fe91e8b8884241d6bbceeed28ae70a89
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.executive.channels_errored)>0'
+              name: 'Headend Gateway: One or more channels are in error state'
+              priority: AVERAGE
+              description: 'Check individual discovered channel triggers or the gateway Activity log.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: ec8f5b9ea81a44689edc0a8112db0008
+          name: 'Channel availability'
+          type: DEPENDENT
+          key: headend.executive.channel_availability
+          value_type: FLOAT
+          units: '%'
+          description: 'Percentage of enabled channels without active stream errors.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.channelAvailabilityPercent
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: 938ccf53196743d2bb535af3ffd33e72
+          name: 'Active FFmpeg workers'
+          type: DEPENDENT
+          key: headend.executive.workers_active
+          description: 'Total running FFmpeg HLS and MPEG-TS worker processes.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.activeWorkers
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: e2d75dd9754d48b1b1509030f6c961e5
+          name: 'Viewer-hours today'
+          type: DEPENDENT
+          key: headend.executive.viewer_hours_today
+          value_type: FLOAT
+          units: h
+          description: 'Total viewer-hours accumulated today (UTC).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.viewerHoursToday
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: df267ede9073449c8a215abeeef9a8f6
+          name: 'Peak viewers today'
+          type: DEPENDENT
+          key: headend.executive.peak_viewers_today
+          description: 'Highest concurrent viewer count observed today.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.peakViewersToday
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: eb60be79181241cea65912b2dfb21d15
+          name: 'Data sent today'
+          type: DEPENDENT
+          key: headend.executive.data_sent_today_gb
+          value_type: FLOAT
+          units: GB
+          description: 'Estimated outbound streaming data sent today in gigabytes.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.dataSentTodayGb
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: bbc5b88c02da4d83901ad81e10b382cd
+          name: 'Peak viewers (24h)'
+          type: DEPENDENT
+          key: headend.executive.peak_viewers_24h
+          description: 'Peak concurrent viewers over the last 24 hours.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.peakViewers24h
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: a876401ee08646aaac1d48edc2aa6f83
+          name: 'Peak bandwidth (24h)'
+          type: DEPENDENT
+          key: headend.executive.peak_bandwidth_24h_mbps
+          value_type: FLOAT
+          units: Mbps
+          description: 'Peak outbound bandwidth over the last 24 hours.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.peakBandwidth24hMbps
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: e6b5bdb8dcd64f94a55239fc9cbcfbfd
+          name: 'Viewer-hours (30d)'
+          type: DEPENDENT
+          key: headend.executive.viewer_hours_30d
+          value_type: FLOAT
+          units: h
+          description: 'Cumulative viewer-hours over the last 30 days.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.viewerHours30d
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: 732522ed5325426eac2ee53340fe2bee
+          name: 'Data sent (30d)'
+          type: DEPENDENT
+          key: headend.executive.data_sent_30d_gb
+          value_type: FLOAT
+          units: GB
+          description: 'Cumulative estimated data sent over the last 30 days in gigabytes.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.executive.dataSent30dGb
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: executive
+        - uuid: f1a577f88da745f0bf04a7ef21b57669
+          name: 'Host CPU utilization'
+          type: DEPENDENT
+          key: headend.host.cpu_percent
+          value_type: FLOAT
+          units: '%'
+          description: 'Gateway host CPU utilization percentage.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.host.cpuPercent
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: system
+          triggers:
+            - uuid: 4a4b8573898b42779528af42806a6ff3
+              expression: 'min(/Headend M3U Gateway by HTTP/headend.host.cpu_percent,5m)>{$HEADEND.CPU.MAX.WARN}'
+              name: 'Headend Gateway: High CPU utilization (over {$HEADEND.CPU.MAX.WARN}% for 5m)'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: performance
+        - uuid: 525a6a9ff30c475d9539a0f94280359d
+          name: 'Host memory utilization'
+          type: DEPENDENT
+          key: headend.host.memory_percent
+          value_type: FLOAT
+          units: '%'
+          description: 'Gateway host memory utilization percentage.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.host.memoryPercent
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: system
+          triggers:
+            - uuid: 0c560dbde3174131b1dd68143e57e767
+              expression: 'min(/Headend M3U Gateway by HTTP/headend.host.memory_percent,5m)>{$HEADEND.MEM.MAX.WARN}'
+              name: 'Headend Gateway: High memory utilization (over {$HEADEND.MEM.MAX.WARN}% for 5m)'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: 0ef63278c4b2480aafc67b1b31f4d475
+          name: 'Host memory used'
+          type: DEPENDENT
+          key: headend.host.memory_used_gb
+          value_type: FLOAT
+          units: GB
+          description: 'Gateway host memory currently in use (GB).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.host.memoryUsedGb
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: system
+        - uuid: 8f75a49f5dd4436c8775e1ad422b9d58
+          name: 'Failed sign-ins (24h)'
+          type: DEPENDENT
+          key: headend.security.failed_logins_24h
+          description: 'Failed console authentication attempts over the last 24 hours.'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.security.failedLogins24h
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: security
+          triggers:
+            - uuid: f625262c6af64c6b92ee0f96c8bd9024
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.security.failed_logins_24h)>{$HEADEND.FAILED_LOGINS.WARN}'
+              name: 'Headend Gateway: Elevated failed sign-ins (over {$HEADEND.FAILED_LOGINS.WARN} in 24h)'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: security
+        - uuid: 22770a8492994d32b6ffe53139a54e1a
+          name: 'Default admin password active'
+          type: DEPENDENT
+          key: headend.security.default_admin_warning
+          description: 'Indicates whether a local administrator still has mustChangePassword set (1 = Yes, 0 = No).'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.security.defaultAdminPasswordWarning
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: headend.metrics.raw
+          tags:
+            - tag: component
+              value: security
+          triggers:
+            - uuid: 053cc90329444baa9276b9d5b8121d83
+              expression: 'last(/Headend M3U Gateway by HTTP/headend.security.default_admin_warning)=1'
+              name: 'Headend Gateway: Default administrator password has not been changed'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: security
+      discovery_rules:
+        - uuid: 0f8f73e889e34649bd7acad9f688fad5
+          name: 'Channels discovery'
+          type: DEPENDENT
+          key: headend.channels.discovery
+          description: 'Discovers configured Headend M3U Gateway channels for per-channel state, viewer, bitrate, and error monitoring.'
+          item_prototypes:
+            - uuid: 8453dea2611d4748a4be2caf07d74a64
+              name: 'Channel [{#CHANNEL.NUMBER} {#CHANNEL.NAME}]: State'
+              type: DEPENDENT
+              key: 'headend.channel.state[{#CHANNEL.ID}]'
+              description: 'Runtime state for channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}): 0=Standby, 1=Starting, 2=Live, 3=Error.'
+              valuemap:
+                name: 'Headend channel state'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.channels[?(@.id==''{#CHANNEL.ID}'')].stateCode.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: headend.metrics.raw
+              tags:
+                - tag: component
+                  value: channel
+                - tag: channel
+                  value: '{#CHANNEL.NAME}'
+                - tag: group
+                  value: '{#CHANNEL.GROUP}'
+              trigger_prototypes:
+                - uuid: dbfcb8fa711e424a84a0c6e1f8934db0
+                  expression: 'last(/Headend M3U Gateway by HTTP/headend.channel.state[{#CHANNEL.ID}])=3'
+                  name: 'Headend Channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}): Stream error'
+                  priority: AVERAGE
+                  description: 'FFmpeg stream worker for channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}) entered an error state.'
+                  tags:
+                    - tag: scope
+                      value: availability
+                    - tag: channel
+                      value: '{#CHANNEL.NAME}'
+            - uuid: 9c301d0a1c0d4eb584fa9f87a3c08813
+              name: 'Channel [{#CHANNEL.NUMBER} {#CHANNEL.NAME}]: Viewers'
+              type: DEPENDENT
+              key: 'headend.channel.viewers[{#CHANNEL.ID}]'
+              description: 'Concurrent viewers watching channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}).'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.channels[?(@.id==''{#CHANNEL.ID}'')].viewers.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: headend.metrics.raw
+              tags:
+                - tag: component
+                  value: channel
+                - tag: channel
+                  value: '{#CHANNEL.NAME}'
+            - uuid: df0d6f40cd6a4791b125f1340ab76e83
+              name: 'Channel [{#CHANNEL.NUMBER} {#CHANNEL.NAME}]: Bitrate'
+              type: DEPENDENT
+              key: 'headend.channel.bitrate[{#CHANNEL.ID}]'
+              value_type: FLOAT
+              units: kbps
+              description: 'Reported FFmpeg stream bitrate in kbps for channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}).'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.channels[?(@.id==''{#CHANNEL.ID}'')].bitrateKbps.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: headend.metrics.raw
+              tags:
+                - tag: component
+                  value: channel
+                - tag: channel
+                  value: '{#CHANNEL.NAME}'
+            - uuid: 3246ab3337164757a89d40ad92dc2fab
+              name: 'Channel [{#CHANNEL.NUMBER} {#CHANNEL.NAME}]: Frame rate'
+              type: DEPENDENT
+              key: 'headend.channel.fps[{#CHANNEL.ID}]'
+              value_type: FLOAT
+              units: fps
+              description: 'Reported FFmpeg output FPS for channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}).'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.channels[?(@.id==''{#CHANNEL.ID}'')].fps.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: headend.metrics.raw
+              tags:
+                - tag: component
+                  value: channel
+                - tag: channel
+                  value: '{#CHANNEL.NAME}'
+            - uuid: debc50d508bf4e81aeaada27e338f74a
+              name: 'Channel [{#CHANNEL.NUMBER} {#CHANNEL.NAME}]: Last error'
+              type: DEPENDENT
+              key: 'headend.channel.error[{#CHANNEL.ID}]'
+              value_type: TEXT
+              description: 'Last FFmpeg error message reported for channel {#CHANNEL.NUMBER} ({#CHANNEL.NAME}).'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.channels[?(@.id==''{#CHANNEL.ID}'')].lastError.first()'
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: headend.metrics.raw
+              tags:
+                - tag: component
+                  value: channel
+                - tag: channel
+                  value: '{#CHANNEL.NAME}'
+          master_item:
+            key: headend.metrics.raw
+          lld_macro_paths:
+            - lld_macro: '{#CHANNEL.ID}'
+              path: $.id
+            - lld_macro: '{#CHANNEL.NUMBER}'
+              path: $.number
+            - lld_macro: '{#CHANNEL.NAME}'
+              path: $.name
+            - lld_macro: '{#CHANNEL.GROUP}'
+              path: $.group
+            - lld_macro: '{#CHANNEL.PROFILE}'
+              path: $.profile
+            - lld_macro: '{#CHANNEL.ALWAYS_ON}'
+              path: $.alwaysOn
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.channels
+              error_handler: DISCARD_VALUE
+      tags:
+        - tag: class
+          value: software
+        - tag: target
+          value: headend-m3u-gateway
+      macros:
+        - macro: '{$HEADEND.SCHEME}'
+          value: http
+          description: 'Gateway URL scheme (http or https).'
+          config:
+            type: LIST
+            priority: '1'
+            label: 'Scheme'
+            description: 'HTTP or HTTPS protocol used to reach the gateway.'
+            required: 'YES'
+            options:
+              - value: http
+                text: HTTP
+              - value: https
+                text: HTTPS
+        - macro: '{$HEADEND.HOST}'
+          value: '{HOST.CONN}'
+          description: 'Gateway hostname or IP address.'
+          config:
+            type: TEXT
+            priority: '2'
+            label: 'Gateway host'
+            description: 'Hostname or IP address of the Headend M3U Gateway server.'
+            required: 'YES'
+        - macro: '{$HEADEND.PORT}'
+          value: '8888'
+          description: 'Gateway HTTP port.'
+          config:
+            type: TEXT
+            priority: '3'
+            label: 'Gateway port'
+            description: 'TCP port the gateway listens on (default 8888).'
+            required: 'YES'
+        - macro: '{$HEADEND.API_KEY}'
+          type: SECRET_TEXT
+          description: 'Read-only API key generated in System -> Monitoring & Executive API (sent as X-API-Key header).'
+          config:
+            type: TEXT
+            priority: '4'
+            label: 'Metrics API key'
+            description: 'Read-only API key (hmg_...) from Headend M3U Gateway System settings.'
+            required: 'NO'
+        - macro: '{$HEADEND.POLL_INTERVAL}'
+          value: 1m
+          description: 'Polling interval for /api/metrics/executive.'
+        - macro: '{$HEADEND.CPU.MAX.WARN}'
+          value: '85'
+          description: 'Host CPU utilization warning threshold (%).'
+        - macro: '{$HEADEND.MEM.MAX.WARN}'
+          value: '85'
+          description: 'Host memory utilization warning threshold (%).'
+        - macro: '{$HEADEND.BW.MAX.WARN}'
+          value: '500'
+          description: 'Outbound streaming bandwidth warning threshold (Mbps).'
+        - macro: '{$HEADEND.FAILED_LOGINS.WARN}'
+          value: '10'
+          description: 'Failed console login warning threshold over 24 hours.'
+      dashboards:
+        - uuid: a893c68fe34f4d4fac3225d096ea2d37
+          name: 'Headend M3U Gateway Executive Overview'
+          pages:
+            - widgets:
+                - type: graph
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Headend M3U Gateway by HTTP'
+                        name: 'Headend: Viewers and Bandwidth'
+                    - type: STRING
+                      name: reference
+                      value: AAAAA
+                - type: graph
+                  x: '36'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Headend M3U Gateway by HTTP'
+                        name: 'Headend: Channels and Workers'
+                    - type: STRING
+                      name: reference
+                      value: AAAAB
+                - type: graph
+                  'y': '5'
+                  width: '72'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Headend M3U Gateway by HTTP'
+                        name: 'Headend: Host CPU and Memory'
+                    - type: STRING
+                      name: reference
+                      value: AAAAC
+      valuemaps:
+        - uuid: 38d1545a967a48568c857d9cd2af9c96
+          name: 'Headend service health'
+          mappings:
+            - value: '0'
+              newvalue: Healthy
+            - value: '1'
+              newvalue: Degraded
+            - value: '2'
+              newvalue: Critical
+        - uuid: 8e6be05738584a4784f0aee192c33edf
+          name: 'Headend channel state'
+          mappings:
+            - value: '0'
+              newvalue: Standby
+            - value: '1'
+              newvalue: Starting
+            - value: '2'
+              newvalue: Live
+            - value: '3'
+              newvalue: Error
+        - uuid: 1443866522aa4364aea8a19780e6d485
+          name: 'Headend boolean ready'
+          mappings:
+            - value: '0'
+              newvalue: Down / Missing
+            - value: '1'
+              newvalue: Up / Ready
+  graphs:
+    - uuid: 444fa7ce99394de8b1c5918a0521a032
+      name: 'Headend: Viewers and Bandwidth'
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 1D8F82
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.executive.watching_now
+        - sortorder: '1'
+          drawtype: GRADIENT_LINE
+          color: EAB308
+          yaxisside: RIGHT
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.executive.bandwidth_mbps
+    - uuid: b809369b5dcd4e77a8690234d802d2a5
+      name: 'Headend: Channels and Workers'
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 1D8F82
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.executive.channels_active
+        - sortorder: '1'
+          color: 3B82F6
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.executive.workers_active
+        - sortorder: '2'
+          color: EF4444
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.executive.channels_errored
+    - uuid: e9c157c5e62c41a68705769e3231a9ad
+      name: 'Headend: Host CPU and Memory'
+      ymin_type_1: FIXED
+      ymax_type_1: FIXED
+      graph_items:
+        - drawtype: GRADIENT_LINE
+          color: 1D8F82
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.host.cpu_percent
+        - sortorder: '1'
+          drawtype: BOLD_LINE
+          color: F59E0B
+          item:
+            host: 'Headend M3U Gateway by HTTP'
+            key: headend.host.memory_percent
