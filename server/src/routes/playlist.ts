@@ -137,20 +137,19 @@ export function createPlaylistRouter(store: ConfigStore, streams: StreamManager)
     );
   });
 
-  // HLS master/media playlist for a channel
+  // HLS ADA-compliant master playlist for a channel (declares CC and Audio Description tracks)
   router.get('/streams/:id/index.m3u8', async (req, res) => {
-    const channel = store.getChannel(req.params.id);
+    const channel = store.getChannel(String(req.params.id));
     if (!channel || !channel.enabled) {
       res.status(404).json({ error: 'Channel not found or disabled' });
       return;
     }
 
     try {
-      const playlistPath = await streams.ensureHlsReady(channel, getViewerKey(req));
-      const content = fs.readFileSync(playlistPath, 'utf-8');
+      const masterContent = await streams.ensureHlsReady(channel, getViewerKey(req));
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.send(content);
+      res.send(masterContent);
     } catch (err) {
       res.status(503).json({
         error: err instanceof Error ? err.message : 'Unable to start HLS stream',
@@ -158,11 +157,26 @@ export function createPlaylistRouter(store: ConfigStore, streams: StreamManager)
     }
   });
 
-  // HLS .ts segments
+  // HTTP Unicast MPEG-TS stream (lowest latency for TiviMate, Android TV, VLC, Plex — carries all Audio/AD & Subtitle PIDs)
+  router.get('/streams/:id/live.ts', (req, res) => {
+    const channel = store.getChannel(String(req.params.id));
+    if (!channel || !channel.enabled) {
+      res.status(404).json({ error: 'Channel not found or disabled' });
+      return;
+    }
+
+    streams.attachTsClient(channel, res);
+  });
+
+  // HLS variant media playlists (variant_v0.m3u8, variant_a0.m3u8, ...) and .ts segments
   router.get('/streams/:id/:segment', (req, res) => {
-    const { id, segment } = req.params;
-    if (!/^seg_\d+\.ts$/.test(segment)) {
-      res.status(400).send('Invalid segment name');
+    const id = String(req.params.id);
+    const segment = String(req.params.segment);
+    const isVariantPlaylist = /^variant_[a-zA-Z0-9_-]+\.m3u8$/.test(segment);
+    const isTsSegment = /^seg_[a-zA-Z0-9_-]+\.ts$/.test(segment);
+
+    if (!isVariantPlaylist && !isTsSegment) {
+      res.status(400).send('Invalid HLS asset name');
       return;
     }
     const channel = store.getChannel(id);
@@ -172,26 +186,22 @@ export function createPlaylistRouter(store: ConfigStore, streams: StreamManager)
     }
 
     streams.recordHlsAccess(id, getViewerKey(req));
-    const segPath = path.join(streams.getHlsDir(id), segment);
-    if (!fs.existsSync(segPath)) {
-      res.status(404).send('Segment expired or not ready');
+    const assetPath = path.join(streams.getHlsDir(id), segment);
+    if (!fs.existsSync(assetPath)) {
+      res.status(404).send('Segment or variant playlist expired or not ready');
+      return;
+    }
+
+    if (isVariantPlaylist) {
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(assetPath);
       return;
     }
 
     res.setHeader('Content-Type', 'video/mp2t');
     res.setHeader('Cache-Control', 'public, max-age=10');
-    res.sendFile(segPath);
-  });
-
-  // HTTP Unicast MPEG-TS stream (lowest latency for TiviMate, Android TV, VLC, Plex)
-  router.get('/streams/:id/live.ts', (req, res) => {
-    const channel = store.getChannel(req.params.id);
-    if (!channel || !channel.enabled) {
-      res.status(404).json({ error: 'Channel not found or disabled' });
-      return;
-    }
-
-    streams.attachTsClient(channel, res);
+    res.sendFile(assetPath);
   });
 
   return router;

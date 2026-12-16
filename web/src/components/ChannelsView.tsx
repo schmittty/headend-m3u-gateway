@@ -142,6 +142,8 @@ export const ChannelsView: React.FC<Props> = ({
       {/* Probe result banner */}
       {probeBanner && (
         <div
+          role="status"
+          aria-live="polite"
           className="rounded-lg border p-4 text-xs"
           style={{
             backgroundColor: probeBanner.result.reachable ? 'var(--ok-bg)' : 'var(--warn-bg)',
@@ -169,6 +171,22 @@ export const ChannelsView: React.FC<Props> = ({
                       <strong>{probeBanner.result.audioCodec || 'none'}</strong>
                       {probeBanner.result.bitrateKbps ? ` | ${probeBanner.result.bitrateKbps} kbps` : ''}
                     </div>
+                    <div>
+                      ADA Accessibility: <strong>{probeBanner.result.adaSummary}</strong>
+                    </div>
+                    {probeBanner.result.audioTracks && probeBanner.result.audioTracks.length > 0 && (
+                      <div className="opacity-90">
+                        Audio Tracks:{' '}
+                        {probeBanner.result.audioTracks
+                          .map(
+                            (t) =>
+                              `#${t.audioIndex + 1} ${t.language.toUpperCase()} (${t.codec}${
+                                t.isAudioDescription ? ', Audio Description' : ''
+                              })`
+                          )
+                          .join(' · ')}
+                      </div>
+                    )}
                     <div>
                       Recommendation: <strong>{profileLabel(probeBanner.result.recommendedProfile)}</strong> —{' '}
                       {probeBanner.result.recommendationReason}
@@ -324,6 +342,24 @@ export const ChannelsView: React.FC<Props> = ({
                               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
                             >
                               24/7
+                            </span>
+                          )}
+                          {ch.preserveCaptions && (
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                              style={{ backgroundColor: 'var(--ok-bg)', color: 'var(--ok-text)' }}
+                              title="Closed Captions (CEA-608/708) passthrough enabled"
+                            >
+                              CC
+                            </span>
+                          )}
+                          {ch.preserveAudioDescription && (
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+                              title="Audio Description / Multi-Audio passthrough enabled"
+                            >
+                              AD
                             </span>
                           )}
                         </div>

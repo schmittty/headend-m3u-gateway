@@ -287,6 +287,7 @@ export default function App() {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => {
                 setActiveTab(item.id);
                 setMobileMenuOpen(false);
@@ -468,8 +469,13 @@ export default function App() {
       className="flex min-h-screen"
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       {/* Desktop persistent sidebar */}
       <aside
+        aria-label="Primary navigation and server load"
         className="hidden w-[224px] shrink-0 border-r lg:block"
         style={{ backgroundColor: 'var(--bg-sidebar)', borderColor: 'var(--border)' }}
       >
@@ -478,7 +484,7 @@ export default function App() {
 
       {/* Mobile slide-over sidebar */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+        <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
@@ -516,9 +522,10 @@ export default function App() {
           </span>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-6 sm:px-8 sm:py-7">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-5 py-6 outline-none sm:px-8 sm:py-7">
           {error && (
             <div
+              role="alert"
               className="mb-5 rounded-lg border px-4 py-2.5 text-xs"
               style={{
                 backgroundColor: 'var(--danger-bg)',

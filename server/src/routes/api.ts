@@ -186,6 +186,10 @@ export function createApiRouter(
       deinterlace: body.deinterlace,
       alwaysOn: body.alwaysOn,
       enabled: body.enabled,
+      preserveCaptions: body.preserveCaptions,
+      preserveAudioDescription: body.preserveAudioDescription,
+      audioDescriptionTrackIndex: body.audioDescriptionTrackIndex,
+      captionLanguage: body.captionLanguage,
       notes: body.notes,
     });
 
@@ -219,12 +223,16 @@ export function createApiRouter(
       return;
     }
 
-    // Restart worker if stream-affecting properties changed
+    // Restart worker if stream-affecting or ADA properties changed
     const streamChanged =
       existing.sourceUrl !== updated.sourceUrl ||
       existing.sourceType !== updated.sourceType ||
       existing.profile !== updated.profile ||
       existing.deinterlace !== updated.deinterlace ||
+      existing.preserveCaptions !== updated.preserveCaptions ||
+      existing.preserveAudioDescription !== updated.preserveAudioDescription ||
+      existing.audioDescriptionTrackIndex !== updated.audioDescriptionTrackIndex ||
+      existing.captionLanguage !== updated.captionLanguage ||
       !updated.enabled;
 
     if (streamChanged) {
