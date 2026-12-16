@@ -1,0 +1,18 @@
+services:
+  headend-m3u-gateway:
+    build: .
+    container_name: headend-m3u-gateway
+    restart: unless-stopped
+    # Host networking is recommended on Linux so FFmpeg can directly join
+    # LAN UDP/RTP multicast groups (239.x.x.x) from on-premise IP headend encoders.
+    # For unicast-only or macOS/Windows Docker Desktop, use docker-compose.bridge.yml.
+    network_mode: host
+    environment:
+      - PORT=${PORT:-8888}
+      - DATA_DIR=/app/data
+      - HLS_DIR=/tmp/headend-hls
+    volumes:
+      - ${DATA_DIR:-./data}:/app/data
+    # Keep rolling HLS segments in RAM to avoid SSD wear
+    tmpfs:
+      - /tmp/headend-hls:size=512m

@@ -1,0 +1,207 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { Channel, GatewaySettings, ImportChannelInput, StoreData } from './types.js';
+
+const DEFAULT_SETTINGS: GatewaySettings = {
+  serverName: 'IP Headend Gateway',
+  publicBaseUrl: '',
+  multicastInterface: '',
+  idleTimeoutSeconds: 60,
+  hlsSegmentDuration: 2,
+  hlsListSize: 6,
+  startupTimeoutSeconds: 12,
+  ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
+  ffprobePath: process.env.FFPROBE_PATH || 'ffprobe',
+};
+
+export function slugifyId(name: string, number: number): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  const suffix = crypto.randomBytes(2).toString('hex');
+  return `${number}-${base || 'ch'}-${suffix}`;
+}
+
+export class ConfigStore {
+  private readonly filePath: string;
+  private data: StoreData;
+
+  constructor(dataDir: string) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    this.filePath = path.join(dataDir, 'channels.json');
+    this.data = this.load();
+  }
+
+  private load(): StoreData {
+    if (!fs.existsSync(this.filePath)) {
+      const initial: StoreData = {
+        version: 1,
+        settings: { ...DEFAULT_SETTINGS },
+        channels: [],
+      };
+      this.saveAtomic(initial);
+      return initial;
+    }
+
+    try {
+      const raw = fs.readFileSync(this.filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<StoreData>;
+      return {
+        version: parsed.version ?? 1,
+        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+        channels: Array.isArray(parsed.channels) ? parsed.channels : [],
+      };
+    } catch (err) {
+      console.error('Failed to parse channels.json, starting with defaults:', err);
+      return {
+        version: 1,
+        settings: { ...DEFAULT_SETTINGS },
+        channels: [],
+      };
+    }
+  }
+
+  private saveAtomic(data: StoreData): void {
+    const tmpPath = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, this.filePath);
+  }
+
+  private persist(): void {
+    this.saveAtomic(this.data);
+  }
+
+  getSettings(): GatewaySettings {
+    return { ...this.data.settings };
+  }
+
+  updateSettings(patch: Partial<GatewaySettings>): GatewaySettings {
+    const next: GatewaySettings = {
+      ...this.data.settings,
+      ...patch,
+    };
+    next.idleTimeoutSeconds = Math.max(10, Number(next.idleTimeoutSeconds) || 60);
+    next.hlsSegmentDuration = Math.max(1, Math.min(10, Number(next.hlsSegmentDuration) || 2));
+    next.hlsListSize = Math.max(3, Math.min(20, Number(next.hlsListSize) || 6));
+    next.startupTimeoutSeconds = Math.max(3, Math.min(30, Number(next.startupTimeoutSeconds) || 12));
+    next.publicBaseUrl = (next.publicBaseUrl || '').trim().replace(/\/+$/, '');
+    next.multicastInterface = (next.multicastInterface || '').trim();
+    next.serverName = (next.serverName || 'IP Headend Gateway').trim();
+    this.data.settings = next;
+    this.persist();
+    return this.getSettings();
+  }
+
+  listChannels(): Channel[] {
+    return [...this.data.channels].sort((a, b) => a.number - b.number || a.name.localeCompare(b.name));
+  }
+
+  getChannel(id: string): Channel | undefined {
+    return this.data.channels.find((ch) => ch.id === id);
+  }
+
+  nextChannelNumber(): number {
+    if (this.data.channels.length === 0) return 1;
+    return Math.max(...this.data.channels.map((c) => c.number)) + 1;
+  }
+
+  createChannel(input: ImportChannelInput): Channel {
+    const now = new Date().toISOString();
+    const number = input.number && Number.isFinite(input.number) ? Math.floor(input.number) : this.nextChannelNumber();
+    const name = input.name.trim();
+    const channel: Channel = {
+      id: slugifyId(name, number),
+      number,
+      name,
+      group: (input.group || 'General').trim(),
+      logoUrl: (input.logoUrl || '').trim(),
+      tvgId: (input.tvgId || '').trim(),
+      sourceUrl: input.sourceUrl.trim(),
+      sourceType: input.sourceType || 'auto',
+      profile: input.profile || 'remux',
+      deinterlace: Boolean(input.deinterlace),
+      alwaysOn: Boolean(input.alwaysOn),
+      enabled: input.enabled ?? true,
+      notes: (input.notes || '').trim(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.channels.push(channel);
+    this.persist();
+    return channel;
+  }
+
+  updateChannel(id: string, patch: Partial<ImportChannelInput>): Channel | undefined {
+    const idx = this.data.channels.findIndex((c) => c.id === id);
+    if (idx === -1) return undefined;
+    const existing = this.data.channels[idx];
+    const updated: Channel = {
+      ...existing,
+      number: patch.number !== undefined ? Math.floor(Number(patch.number)) : existing.number,
+      name: patch.name !== undefined ? patch.name.trim() : existing.name,
+      group: patch.group !== undefined ? patch.group.trim() : existing.group,
+      logoUrl: patch.logoUrl !== undefined ? patch.logoUrl.trim() : existing.logoUrl,
+      tvgId: patch.tvgId !== undefined ? patch.tvgId.trim() : existing.tvgId,
+      sourceUrl: patch.sourceUrl !== undefined ? patch.sourceUrl.trim() : existing.sourceUrl,
+      sourceType: patch.sourceType !== undefined ? patch.sourceType : existing.sourceType,
+      profile: patch.profile !== undefined ? patch.profile : existing.profile,
+      deinterlace: patch.deinterlace !== undefined ? Boolean(patch.deinterlace) : existing.deinterlace,
+      alwaysOn: patch.alwaysOn !== undefined ? Boolean(patch.alwaysOn) : existing.alwaysOn,
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
+      notes: patch.notes !== undefined ? patch.notes.trim() : existing.notes,
+      updatedAt: new Date().toISOString(),
+    };
+    this.data.channels[idx] = updated;
+    this.persist();
+    return updated;
+  }
+
+  deleteChannel(id: string): boolean {
+    const before = this.data.channels.length;
+    this.data.channels = this.data.channels.filter((c) => c.id !== id);
+    if (this.data.channels.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  bulkCreate(inputs: ImportChannelInput[]): Channel[] {
+    const created: Channel[] = [];
+    let nextNum = this.nextChannelNumber();
+    const now = new Date().toISOString();
+
+    for (const input of inputs) {
+      if (!input.name?.trim() || !input.sourceUrl?.trim()) continue;
+      const number = input.number && Number.isFinite(input.number) ? Math.floor(input.number) : nextNum++;
+      const name = input.name.trim();
+      const ch: Channel = {
+        id: slugifyId(name, number),
+        number,
+        name,
+        group: (input.group || 'General').trim(),
+        logoUrl: (input.logoUrl || '').trim(),
+        tvgId: (input.tvgId || '').trim(),
+        sourceUrl: input.sourceUrl.trim(),
+        sourceType: input.sourceType || 'auto',
+        profile: input.profile || 'remux',
+        deinterlace: Boolean(input.deinterlace),
+        alwaysOn: Boolean(input.alwaysOn),
+        enabled: input.enabled ?? true,
+        notes: (input.notes || '').trim(),
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.data.channels.push(ch);
+      created.push(ch);
+    }
+
+    if (created.length > 0) {
+      this.persist();
+    }
+    return created;
+  }
+}
