@@ -81,6 +81,10 @@ export interface GatewaySettings {
   startupTimeoutSeconds: number;
   ffmpegPath: string;
   ffprobePath: string;
+  iptvCorsEnabled: boolean;
+  iptvCorsOrigins: string;
+  iptvCorsAllowPrivateNetwork: boolean;
+  apiCorsOrigins: string;
 }
 
 export interface HealthWarning {
