@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { Channel, GatewaySettings, ImportChannelInput, StoreData } from './types.js';
+import type { BrandingInfo, Channel, GatewaySettings, ImportChannelInput, StoreData } from './types.js';
 
 const DEFAULT_SETTINGS: GatewaySettings = {
-  serverName: 'IP Headend Gateway',
+  serverName: 'Headend M3U Gateway',
+  serverSubtitle: 'On-premise IP headend to HLS & HTTP-TS distribution.',
+  loginNotice: 'Authorized staff only. Sign-ins are recorded.',
+  footerText: 'Headend M3U Gateway',
   publicBaseUrl: '',
   multicastInterface: '',
   idleTimeoutSeconds: 60,
@@ -78,6 +81,16 @@ export class ConfigStore {
     return { ...this.data.settings };
   }
 
+  getBranding(): BrandingInfo {
+    const s = this.data.settings;
+    return {
+      serverName: s.serverName || DEFAULT_SETTINGS.serverName,
+      serverSubtitle: s.serverSubtitle ?? DEFAULT_SETTINGS.serverSubtitle,
+      loginNotice: s.loginNotice ?? DEFAULT_SETTINGS.loginNotice,
+      footerText: s.footerText ?? DEFAULT_SETTINGS.footerText,
+    };
+  }
+
   updateSettings(patch: Partial<GatewaySettings>): GatewaySettings {
     const next: GatewaySettings = {
       ...this.data.settings,
@@ -89,7 +102,12 @@ export class ConfigStore {
     next.startupTimeoutSeconds = Math.max(3, Math.min(30, Number(next.startupTimeoutSeconds) || 12));
     next.publicBaseUrl = (next.publicBaseUrl || '').trim().replace(/\/+$/, '');
     next.multicastInterface = (next.multicastInterface || '').trim();
-    next.serverName = (next.serverName || 'IP Headend Gateway').trim();
+    next.serverName = (next.serverName || DEFAULT_SETTINGS.serverName).trim();
+    next.serverSubtitle = (next.serverSubtitle ?? '').trim();
+    next.loginNotice = (next.loginNotice ?? '').trim();
+    next.footerText = (next.footerText ?? '').trim();
+    next.ffmpegPath = (next.ffmpegPath || 'ffmpeg').trim();
+    next.ffprobePath = (next.ffprobePath || 'ffprobe').trim();
     this.data.settings = next;
     this.persist();
     return this.getSettings();

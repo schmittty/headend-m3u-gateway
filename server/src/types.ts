@@ -22,6 +22,9 @@ export interface Channel {
 
 export interface GatewaySettings {
   serverName: string;
+  serverSubtitle: string;
+  loginNotice: string;
+  footerText: string;
   publicBaseUrl: string;
   multicastInterface: string;
   idleTimeoutSeconds: number;
@@ -30,6 +33,13 @@ export interface GatewaySettings {
   startupTimeoutSeconds: number;
   ffmpegPath: string;
   ffprobePath: string;
+}
+
+export interface BrandingInfo {
+  serverName: string;
+  serverSubtitle: string;
+  loginNotice: string;
+  footerText: string;
 }
 
 export interface StoreData {
@@ -82,3 +92,130 @@ export interface ImportChannelInput {
   enabled?: boolean;
   notes?: string;
 }
+
+export type UserRole = 'admin' | 'operator' | 'viewer';
+export type AuthSource = 'local' | 'ad';
+
+export interface StoredUser {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  role: UserRole;
+  source: AuthSource;
+  enabled: boolean;
+  mustChangePassword: boolean;
+  passwordHash?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string | null;
+}
+
+export type PublicUser = Omit<StoredUser, 'passwordHash'>;
+
+export interface ActiveDirectoryConfig {
+  enabled: boolean;
+  url: string;
+  startTls: boolean;
+  tlsRejectUnauthorized: boolean;
+  domain: string;
+  baseDn: string;
+  bindDn: string;
+  bindPasswordEncrypted?: string;
+  userFilter: string;
+  adminGroups: string[];
+  operatorGroups: string[];
+  viewerGroups: string[];
+  defaultRole: UserRole | 'none';
+  allowLocalFallback: boolean;
+}
+
+export interface PublicActiveDirectoryConfig extends Omit<ActiveDirectoryConfig, 'bindPasswordEncrypted'> {
+  hasBindPassword: boolean;
+}
+
+export interface ActiveDirectoryTestResult {
+  ok: boolean;
+  latencyMs: number;
+  steps: {
+    connect: boolean;
+    bind: boolean;
+    searchBaseDn: boolean;
+  };
+  message: string;
+  error?: string;
+  sampleUser?: {
+    dn: string;
+    displayName: string;
+    groups: string[];
+    mappedRole: UserRole | null;
+  };
+}
+
+export type ActivityLevel = 'info' | 'warning' | 'error';
+export type ActivityCategory = 'auth' | 'channel' | 'stream' | 'user' | 'system';
+
+export interface ActivityEntry {
+  id: string;
+  timestamp: string;
+  level: ActivityLevel;
+  category: ActivityCategory;
+  actor: string;
+  action: string;
+  detail: string;
+  ip?: string;
+}
+
+export interface HourlyMetricPoint {
+  hourKey: string; // YYYY-MM-DDTHH (UTC)
+  label: string;
+  avgViewers: number;
+  peakViewers: number;
+  peakBandwidthMbps: number;
+  avgBandwidthMbps: number;
+  dataSentMb: number;
+}
+
+export interface DailyMetricPoint {
+  dateKey: string; // YYYY-MM-DD (UTC)
+  label: string;
+  viewerHours: number;
+  peakViewers: number;
+  dataSentMb: number;
+}
+
+export interface HostLoadInfo {
+  cpuCores: number;
+  cpuPercent: number;
+  memoryUsedGb: number;
+  memoryTotalGb: number;
+  memoryPercent: number;
+  activeWorkers: number;
+  gpu?: {
+    name: string;
+    tempC: number | null;
+    utilizationPercent: number;
+    encoderPercent: number | null;
+    encoderSessions: number | null;
+    memoryUsedGb: number;
+    memoryTotalGb: number;
+    memoryPercent: number;
+  } | null;
+}
+
+export interface TelemetrySnapshot {
+  sampledAt: string;
+  host: HostLoadInfo;
+  current: {
+    watchingNow: number;
+    activeChannels: number;
+    totalChannels: number;
+    bandwidthMbps: number;
+    viewerHoursToday: number;
+    peakViewersToday: number;
+    dataSentTodayMb: number;
+  };
+  hourly24h: HourlyMetricPoint[];
+  daily30d: DailyMetricPoint[];
+}
+

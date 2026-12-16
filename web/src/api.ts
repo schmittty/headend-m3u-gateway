@@ -1,10 +1,34 @@
-import type { Channel, ChannelRuntimeStatus, GatewaySettings, HealthInfo, ProbeResult } from './types';
+import type {
+  ActiveDirectoryConfig,
+  ActiveDirectoryTestResult,
+  ActivityEntry,
+  AuthMeResponse,
+  BrandingInfo,
+  Channel,
+  ChannelRuntimeStatus,
+  GatewaySettings,
+  HealthInfo,
+  ProbeResult,
+  PublicUser,
+  TelemetrySnapshot,
+  UserRole,
+} from './types';
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
   });
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    unauthorizedHandler?.();
+  }
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
     throw new Error(errBody.error || `HTTP ${res.status}`);
@@ -13,8 +37,73 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Auth
+  getMe: () => jsonFetch<AuthMeResponse>('/api/auth/me'),
+  login: (username: string, password: string) =>
+    jsonFetch<{ user: PublicUser; branding: BrandingInfo }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => jsonFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    jsonFetch<{ user: PublicUser }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  // Users & Roles (Admin)
+  getUsers: () => jsonFetch<{ users: PublicUser[] }>('/api/users'),
+  createUser: (data: {
+    username: string;
+    password: string;
+    displayName?: string;
+    email?: string;
+    role: UserRole;
+    mustChangePassword?: boolean;
+  }) => jsonFetch<PublicUser>('/api/users', { method: 'POST', body: JSON.stringify(data) }),
+  updateUser: (
+    id: string,
+    patch: {
+      displayName?: string;
+      email?: string;
+      role?: UserRole;
+      enabled?: boolean;
+      password?: string;
+      mustChangePassword?: boolean;
+    }
+  ) => jsonFetch<PublicUser>(`/api/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  deleteUser: (id: string) =>
+    jsonFetch<{ deleted: boolean }>(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Active Directory / LDAP (Admin)
+  getAdConfig: () => jsonFetch<ActiveDirectoryConfig>('/api/auth/ad'),
+  updateAdConfig: (
+    patch: Partial<ActiveDirectoryConfig> & { bindPassword?: string; clearBindPassword?: boolean }
+  ) => jsonFetch<ActiveDirectoryConfig>('/api/auth/ad', { method: 'PUT', body: JSON.stringify(patch) }),
+  testAdConnection: (
+    draft: Partial<ActiveDirectoryConfig> & { bindPassword?: string; testUsername?: string }
+  ) =>
+    jsonFetch<ActiveDirectoryTestResult>('/api/auth/ad/test', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    }),
+
+  // Health, Telemetry & Activity
   getHealth: () => jsonFetch<HealthInfo>('/api/health'),
-  getChannels: () => jsonFetch<{ channels: Channel[]; statuses: Record<string, ChannelRuntimeStatus> }>('/api/channels'),
+  getTelemetry: () => jsonFetch<TelemetrySnapshot>('/api/telemetry'),
+  getActivity: (params?: { level?: string; category?: string; search?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.level) sp.set('level', params.level);
+    if (params?.category) sp.set('category', params.category);
+    if (params?.search) sp.set('search', params.search);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return jsonFetch<{ entries: ActivityEntry[] }>(`/api/activity${qs ? `?${qs}` : ''}`);
+  },
+
+  // Channels & Streams
+  getChannels: () =>
+    jsonFetch<{ channels: Channel[]; statuses: Record<string, ChannelRuntimeStatus> }>('/api/channels'),
   getStatuses: () => jsonFetch<Record<string, ChannelRuntimeStatus>>('/api/status'),
   createChannel: (data: Partial<Channel>) =>
     jsonFetch<Channel>('/api/channels', { method: 'POST', body: JSON.stringify(data) }),
@@ -38,8 +127,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
-  addTestPattern: () =>
-    jsonFetch<Channel>('/api/channels/add-test-pattern', { method: 'POST' }),
+  addTestPattern: () => jsonFetch<Channel>('/api/channels/add-test-pattern', { method: 'POST' }),
+
+  // Settings
   getSettings: () => jsonFetch<GatewaySettings>('/api/settings'),
   updateSettings: (patch: Partial<GatewaySettings>) =>
     jsonFetch<GatewaySettings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
