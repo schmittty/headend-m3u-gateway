@@ -5,6 +5,7 @@ import type { AuthStore } from '../authStore.js';
 import type { ActivityLog } from '../activityLog.js';
 import type { TelemetryCollector } from '../telemetry.js';
 import { parseBulkImport } from '../parsers.js';
+import { scanHdhrDevice } from '../hdhrImport.js';
 import { resolveBaseUrl } from './playlist.js';
 import {
   getClientIp,
@@ -187,6 +188,7 @@ export function createApiRouter(
       alwaysOn: body.alwaysOn,
       enabled: body.enabled,
       preserveCaptions: body.preserveCaptions,
+      extractWebVttCaptions: body.extractWebVttCaptions,
       preserveAudioDescription: body.preserveAudioDescription,
       audioDescriptionTrackIndex: body.audioDescriptionTrackIndex,
       captionLanguage: body.captionLanguage,
@@ -230,6 +232,7 @@ export function createApiRouter(
       existing.profile !== updated.profile ||
       existing.deinterlace !== updated.deinterlace ||
       existing.preserveCaptions !== updated.preserveCaptions ||
+      existing.extractWebVttCaptions !== updated.extractWebVttCaptions ||
       existing.preserveAudioDescription !== updated.preserveAudioDescription ||
       existing.audioDescriptionTrackIndex !== updated.audioDescriptionTrackIndex ||
       existing.captionLanguage !== updated.captionLanguage ||
@@ -363,6 +366,92 @@ export function createApiRouter(
     res.status(201).json({ imported: created.length, channels: created });
   });
 
+  // Phase 1: HDHomeRun OTA / Cable tuner discovery & one-click lineup import
+  router.post('/channels/hdhr/scan', requireRole('admin', 'operator'), async (req: AuthenticatedRequest, res) => {
+    const host = typeof req.body?.host === 'string' ? req.body.host : '';
+    try {
+      const scan = await scanHdhrDevice(host, store.listChannels());
+      activity.record({
+        level: 'info',
+        category: 'channel',
+        actor: req.user!.username,
+        action: 'HDHomeRun tuner scanned',
+        detail: `${scan.device.friendlyName} (${scan.device.modelNumber}) at ${scan.device.host}: ${scan.totalCount} channels found`,
+        ip: getClientIp(req),
+      });
+      res.json(scan);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to scan HDHomeRun device',
+      });
+    }
+  });
+
+  router.post('/channels/hdhr/import', requireRole('admin', 'operator'), (req: AuthenticatedRequest, res) => {
+    const rawChannels = Array.isArray(req.body?.channels) ? req.body.channels : [];
+    const deviceLabel = typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : 'HDHomeRun';
+    const skipDuplicates = req.body?.skipDuplicates !== false;
+
+    if (rawChannels.length === 0) {
+      res.status(400).json({ error: 'Select at least one HDHomeRun channel to import.' });
+      return;
+    }
+
+    const existingUrls = new Set(store.listChannels().map((c) => c.sourceUrl.trim().toLowerCase()));
+    const inputs: ImportChannelInput[] = [];
+    let skipped = 0;
+
+    for (const item of rawChannels) {
+      const url = typeof item?.sourceUrl === 'string' ? item.sourceUrl.trim() : typeof item?.url === 'string' ? item.url.trim() : '';
+      const name = typeof item?.name === 'string' ? item.name.trim() : typeof item?.guideName === 'string' ? item.guideName.trim() : '';
+      if (!url || !name) continue;
+      if (skipDuplicates && existingUrls.has(url.toLowerCase())) {
+        skipped += 1;
+        continue;
+      }
+      existingUrls.add(url.toLowerCase());
+      inputs.push({
+        number: Number.isFinite(Number(item.number)) ? Number(item.number) : undefined,
+        name,
+        group: typeof item.group === 'string' && item.group.trim() ? item.group.trim() : 'OTA (HDHomeRun)',
+        tvgId: typeof item.tvgId === 'string' ? item.tvgId.trim() : typeof item.guideNumber === 'string' ? item.guideNumber.trim() : '',
+        sourceUrl: url,
+        sourceType: 'http',
+        profile: item.profile === 'remux' || item.profile === 'transcode-720p' ? item.profile : 'transcode-h264',
+        deinterlace: item.deinterlace !== undefined ? Boolean(item.deinterlace) : true,
+        alwaysOn: Boolean(item.alwaysOn),
+        enabled: true,
+        preserveCaptions: item.preserveCaptions !== false,
+        extractWebVttCaptions: item.extractWebVttCaptions !== false,
+        preserveAudioDescription: item.preserveAudioDescription !== false,
+        captionLanguage: typeof item.captionLanguage === 'string' ? item.captionLanguage : 'en',
+        notes:
+          typeof item.notes === 'string' && item.notes.trim()
+            ? item.notes.trim()
+            : `Imported from ${deviceLabel}${item.guideNumber ? ` (OTA ${item.guideNumber})` : ''}`,
+      });
+    }
+
+    if (inputs.length === 0) {
+      res.status(400).json({
+        error: skipped > 0 ? 'All selected HDHomeRun channels are already imported.' : 'No valid channels to import.',
+      });
+      return;
+    }
+
+    const created = store.bulkCreate(inputs);
+    activity.record({
+      level: 'info',
+      category: 'channel',
+      actor: req.user!.username,
+      action: 'HDHomeRun channels imported',
+      detail: `Imported ${created.length} OTA channel${created.length === 1 ? '' : 's'} from ${deviceLabel}${skipped > 0 ? ` (${skipped} duplicates skipped)` : ''}`,
+      ip: getClientIp(req),
+    });
+
+    res.status(201).json({ imported: created.length, skipped, channels: created });
+  });
+
   // Convenience endpoint to add a built-in SMPTE Color Bars test channel
   router.post('/channels/add-test-pattern', requireRole('admin', 'operator'), (req: AuthenticatedRequest, res) => {
     const created = store.createChannel({
@@ -373,7 +462,10 @@ export function createApiRouter(
       profile: 'transcode-h264',
       alwaysOn: false,
       enabled: true,
-      notes: 'Built-in 720p SMPTE color bars + 440Hz tone for testing Apple TV, Roku, and Android TV players.',
+      preserveCaptions: true,
+      extractWebVttCaptions: true,
+      preserveAudioDescription: true,
+      notes: 'Built-in 720p SMPTE color bars + dual-track ADA audio (440Hz Main / 660Hz AD) + live WebVTT test captions.',
     });
     activity.record({
       level: 'info',

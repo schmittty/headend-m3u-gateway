@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Menu, X, ExternalLink } from 'lucide-react';
 import { api, setUnauthorizedHandler } from './api';
 import { useTheme, type ThemePreference } from './theme';
 import type {
@@ -17,16 +17,19 @@ import { BrandMark } from './components/BrandMark';
 import { LoginView } from './components/LoginView';
 import { HomeView } from './components/HomeView';
 import { ChannelsView } from './components/ChannelsView';
+import { VodAdaView } from './components/VodAdaView';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PeopleView } from './components/PeopleView';
 import { ActivityLogView } from './components/ActivityLogView';
 import { SystemView } from './components/SystemView';
 import { ChannelModal } from './components/ChannelModal';
 import { ImportModal } from './components/ImportModal';
+import { HdhrImportModal } from './components/HdhrImportModal';
 import { PlayerModal } from './components/PlayerModal';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { WatchPortal } from './components/WatchPortal';
 
-type NavTab = 'home' | 'channels' | 'playlists' | 'people' | 'activity' | 'system';
+type NavTab = 'home' | 'channels' | 'vod' | 'playlists' | 'people' | 'activity' | 'system';
 
 const DEFAULT_BRANDING: BrandingInfo = {
   serverName: 'Headend M3U Gateway',
@@ -37,6 +40,15 @@ const DEFAULT_BRANDING: BrandingInfo = {
 };
 
 export default function App() {
+  // Zero-login branded WCAG 2.1 AA viewer portal for internal employees & TVs
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/watch')) {
+    return <WatchPortal />;
+  }
+
+  return <AdminConsoleApp />;
+}
+
+function AdminConsoleApp() {
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
 
   // Auth & branding state
@@ -66,6 +78,7 @@ export default function App() {
   const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showHdhrModal, setShowHdhrModal] = useState(false);
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeBanner, setProbeBanner] = useState<{ channel: Channel; result: ProbeResult } | null>(null);
 
@@ -246,6 +259,7 @@ export default function App() {
   const allNavItems: Array<{ id: NavTab; label: string; adminOnly?: boolean }> = [
     { id: 'home', label: 'Home' },
     { id: 'channels', label: 'Channels' },
+    { id: 'vod', label: 'VOD & ADA' },
     { id: 'playlists', label: 'Playlists & EPG' },
     { id: 'people', label: 'People', adminOnly: true },
     { id: 'activity', label: 'Activity log' },
@@ -302,6 +316,21 @@ export default function App() {
             </button>
           );
         })}
+
+        <a
+          href="/watch"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-2 flex w-full items-center justify-between rounded-md border px-3 py-2 text-xs font-medium transition"
+          style={{
+            borderColor: 'var(--accent-border)',
+            backgroundColor: 'var(--accent-soft)',
+            color: 'var(--accent-text)',
+          }}
+        >
+          <span>Open /watch Portal</span>
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+        </a>
       </nav>
 
       {/* Server load live telemetry */}
@@ -564,6 +593,7 @@ export default function App() {
                 setShowAddModal(true);
               }}
               onImportChannels={() => setShowImportModal(true)}
+              onImportHdhr={() => setShowHdhrModal(true)}
               onAddTestPattern={async () => {
                 await api.addTestPattern();
                 await loadAll();
@@ -584,6 +614,10 @@ export default function App() {
               }}
               onProbeChannel={handleProbe}
             />
+          )}
+
+          {activeTab === 'vod' && (
+            <VodAdaView role={user.role} onNavigateSystem={() => setActiveTab('system')} />
           )}
 
           {activeTab === 'playlists' && <PlaylistsView baseUrl={baseUrl} channels={channels} />}
@@ -631,6 +665,10 @@ export default function App() {
 
       {showImportModal && (
         <ImportModal onImported={loadAll} onClose={() => setShowImportModal(false)} />
+      )}
+
+      {showHdhrModal && (
+        <HdhrImportModal onImported={loadAll} onClose={() => setShowHdhrModal(false)} />
       )}
 
       {(showChangePassword || (user.source === 'local' && user.mustChangePassword)) && (

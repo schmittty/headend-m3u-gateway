@@ -27,8 +27,9 @@ RUN cd server && npm install --omit=dev
 COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/web/dist ./web/dist
 COPY monitoring ./monitoring
+COPY scripts ./scripts
 
-RUN mkdir -p /app/data /tmp/headend-hls
+RUN mkdir -p /app/data /app/vod-media /tmp/headend-hls
 EXPOSE 8888
 
 CMD ["node", "server/dist/index.js"]

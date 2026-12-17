@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Plus,
   Upload,
+  Antenna,
   Sparkles,
   Search,
   Play,
@@ -30,6 +31,7 @@ interface Props {
   onApplyRecommendedProfile: () => Promise<void>;
   onAddChannel: () => void;
   onImportChannels: () => void;
+  onImportHdhr: () => void;
   onAddTestPattern: () => Promise<void>;
   onPreviewChannel: (ch: Channel) => void;
   onEditChannel: (ch: Channel) => void;
@@ -56,6 +58,7 @@ export const ChannelsView: React.FC<Props> = ({
   onApplyRecommendedProfile,
   onAddChannel,
   onImportChannels,
+  onImportHdhr,
   onAddTestPattern,
   onPreviewChannel,
   onEditChannel,
@@ -105,7 +108,7 @@ export const ChannelsView: React.FC<Props> = ({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Channels</h1>
           <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Manage headend input streams, transcoding profiles, and live HLS / MPEG-TS workers.
+            Manage Comcast Q2IP headend streams, HDHomeRun OTA tuners, transcoding profiles, and live HLS / MPEG-TS workers.
           </p>
         </div>
 
@@ -118,6 +121,14 @@ export const ChannelsView: React.FC<Props> = ({
             >
               <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
               Add test pattern
+            </button>
+            <button
+              type="button"
+              onClick={onImportHdhr}
+              className="gw-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs"
+            >
+              <Antenna className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} />
+              Import HDHomeRun OTA
             </button>
             <button
               type="button"

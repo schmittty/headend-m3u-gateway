@@ -4,15 +4,36 @@ services:
     container_name: headend-m3u-gateway
     restart: unless-stopped
     # Host networking is recommended on Linux so FFmpeg can directly join
-    # LAN UDP/RTP multicast groups (239.x.x.x) from on-premise IP headend encoders.
+    # LAN UDP/RTP multicast groups (239.x.x.x) from Comcast Q2IP / IP headend encoders
+    # and reach LAN HDHomeRun OTA tuners directly.
     # For unicast-only or macOS/Windows Docker Desktop, use docker-compose.bridge.yml.
     network_mode: host
     environment:
       - PORT=${PORT:-8888}
       - DATA_DIR=/app/data
       - HLS_DIR=/tmp/headend-hls
+      - VOD_MEDIA_DIR=/app/vod-media
     volumes:
       - ${DATA_DIR:-./data}:/app/data
+      - ${VOD_MEDIA_DIR:-./vod-media}:/app/vod-media
     # Keep rolling HLS segments in RAM to avoid SSD wear
     tmpfs:
       - /tmp/headend-hls:size=512m
+
+  # Optional stock Jellyfin Media Server profile for Smart TV / Streaming Box apps
+  # (LG webOS, Samsung Tizen, Fire TV, Android TV, Roku, Apple TV) + VOD Libraries.
+  # Start gateway only:          docker compose up -d
+  # Start gateway + Jellyfin:    docker compose --profile jellyfin up -d
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: headend-jellyfin
+    profiles: ["jellyfin"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - JELLYFIN_PublishedServerUrl=${JELLYFIN_PUBLIC_URL:-}
+    volumes:
+      - ${JELLYFIN_CONFIG_DIR:-./jellyfin/config}:/config
+      - ${JELLYFIN_CACHE_DIR:-./jellyfin/cache}:/cache
+      # Shared VOD libraries (Meetings, Trainings, MediaGroup) audited by VOD ADA Intake
+      - ${VOD_MEDIA_DIR:-./vod-media}:/media/vod:ro

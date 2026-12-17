@@ -7,11 +7,15 @@ import { AuthStore } from './authStore.js';
 import { ActivityLog } from './activityLog.js';
 import { StreamManager } from './streamManager.js';
 import { TelemetryCollector } from './telemetry.js';
+import { VodAdaManager } from './vodAdaManager.js';
+import { buildJellyfinBrandingCss } from './jellyfinClient.js';
 import { createApiCorsMiddleware, createIptvCorsMiddleware } from './corsMiddleware.js';
 import { createSessionResolver } from './authMiddleware.js';
-import { createPlaylistRouter } from './routes/playlist.js';
+import { createPlaylistRouter, resolveBaseUrl } from './routes/playlist.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createMetricsRouter } from './routes/metrics.js';
+import { createPortalRouter } from './routes/portal.js';
+import { createIntegrationsRouter } from './routes/integrations.js';
 import { createApiRouter } from './routes/api.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,6 +32,7 @@ const authStore = new AuthStore(DATA_DIR);
 const activity = new ActivityLog(DATA_DIR);
 const streams = new StreamManager(store, HLS_DIR);
 const telemetry = new TelemetryCollector(DATA_DIR, store, streams);
+const vodAda = new VodAdaManager(store);
 
 if (authStore.bootstrappedDefaultAdmin) {
   activity.record({
@@ -41,13 +46,13 @@ if (authStore.bootstrappedDefaultAdmin) {
 
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '6mb' }));
 
-// IPTV-grade CORS for open playback & public branding routes
+// IPTV-grade CORS for open playback, public branding, and /watch portal API routes
 const iptvCors = createIptvCorsMiddleware(store);
-app.use(['/playlist.m3u', '/playlist.m3u8', '/epg.xml', '/streams', '/hdhr', '/branding'], iptvCors);
+app.use(['/playlist.m3u', '/playlist.m3u8', '/epg.xml', '/streams', '/hdhr', '/branding', '/api/portal'], iptvCors);
 
-// Public custom logo asset (displayed on sign-in screen and sidebar)
+// Public custom logo asset (displayed on sign-in screen, sidebar, and /watch portal)
 app.get('/branding/logo', (_req, res) => {
   const logo = store.getCustomLogoFile();
   if (!logo) {
@@ -63,8 +68,19 @@ app.get('/branding/logo', (_req, res) => {
   res.sendFile(logo.filePath);
 });
 
+// Public generated Jellyfin Custom Branding CSS (Web, LG webOS, Samsung Tizen 6+, Desktop)
+app.get('/branding/jellyfin-custom.css', (req, res) => {
+  const css = buildJellyfinBrandingCss(store.getBranding(), resolveBaseUrl(req, store));
+  res.setHeader('Content-Type', 'text/css; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.send(css);
+});
+
 // Open LAN playback endpoints: M3U playlists, XMLTV EPG, HLS/MPEG-TS streams, HDHomeRun
 app.use(createPlaylistRouter(store, streams));
+
+// Public/LAN Branded WCAG 2.1 AA /watch Portal API (Live TV + Jellyfin/Local VOD)
+app.use('/api/portal', createPortalRouter(store, authStore, streams, vodAda));
 
 // Scoped CORS + authenticated session cookie resolver for /api routes
 app.use('/api', createApiCorsMiddleware(store));
@@ -74,7 +90,10 @@ app.use('/api', createSessionResolver(authStore));
 app.use('/api', createAuthRouter(authStore, store, activity));
 
 // Executive Dashboard Metrics API, Prometheus exporter, and Zabbix 8.0 template
-app.use('/api', createMetricsRouter(store, streams, authStore, activity, telemetry, bootTimeMs));
+app.use('/api', createMetricsRouter(store, streams, authStore, activity, telemetry, bootTimeMs, vodAda));
+
+// Jellyfin integration & VOD ADA compliance audit/remediation endpoints
+app.use('/api', createIntegrationsRouter(store, authStore, activity, vodAda));
 
 // Protected Admin/Operator/Viewer Gateway API
 app.use('/api', createApiRouter(store, streams, authStore, activity, telemetry, bootTimeMs));
@@ -98,6 +117,7 @@ if (fs.existsSync(webDistDir)) {
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`[headend-m3u-gateway] listening on http://${HOST}:${PORT}`);
+  console.log(`[headend-m3u-gateway] Branded Portal: http://localhost:${PORT}/watch`);
   console.log(`[headend-m3u-gateway] M3U (HLS):  http://localhost:${PORT}/playlist.m3u?format=hls`);
   console.log(`[headend-m3u-gateway] M3U (TS):   http://localhost:${PORT}/playlist.m3u?format=ts`);
   console.log(`[headend-m3u-gateway] XMLTV EPG:  http://localhost:${PORT}/epg.xml`);

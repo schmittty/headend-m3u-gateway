@@ -7,6 +7,7 @@ import type { StreamManager } from '../streamManager.js';
 import type { AuthStore } from '../authStore.js';
 import type { ActivityLog } from '../activityLog.js';
 import type { TelemetryCollector } from '../telemetry.js';
+import type { VodAdaManager } from '../vodAdaManager.js';
 import {
   getClientIp,
   requireAuth,
@@ -60,7 +61,8 @@ export function createMetricsRouter(
   authStore: AuthStore,
   activity: ActivityLog,
   telemetry: TelemetryCollector,
-  bootTimeMs: number
+  bootTimeMs: number,
+  vodAda?: VodAdaManager
 ): Router {
   const router = Router();
 
@@ -251,6 +253,11 @@ export function createMetricsRouter(
 
     const gpu = snap.host.gpu;
 
+    const webvttEnabledChannels = channels.filter(
+      (c) => c.enabled && c.preserveCaptions && c.extractWebVttCaptions
+    ).length;
+    const vodSummary = vodAda?.getLastSummary();
+
     return {
       schemaVersion: '1.0',
       generatedAt: new Date().toISOString(),
@@ -295,6 +302,14 @@ export function createMetricsRouter(
         audioDescriptionPassthroughChannels,
         adaConfiguredChannels,
         adaCoveragePercent,
+        webvttEnabledChannels,
+        ...(vodSummary
+          ? {
+              vodTotalAssets: vodSummary.totalAssets,
+              vodCompliantAssets: vodSummary.compliantCount,
+              vodAdaCoveragePercent: vodSummary.adaCoveragePercent,
+            }
+          : {}),
       },
       host: {
         cpuCores: snap.host.cpuCores,

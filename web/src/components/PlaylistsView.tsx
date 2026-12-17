@@ -23,21 +23,27 @@ export const PlaylistsView: React.FC<Props> = ({ baseUrl, channels }) => {
   const groupQuery = playlistGroup ? `&group=${encodeURIComponent(playlistGroup)}` : '';
   const endpoints = [
     {
+      key: 'portal',
+      label: 'Branded Viewer Portal (/watch — Zero Login)',
+      note: 'WCAG 2.1 AA Live TV & On-Demand portal for employee browsers, conference rooms & signage',
+      url: `${baseUrl}/watch`,
+    },
+    {
       key: 'hls',
       label: 'M3U Playlist — HLS (Recommended)',
-      note: 'Apple TV, Roku, Smart TVs, iOS, web browsers',
+      note: 'Apple TV, Roku, Smart TVs, iOS, web browsers (WebVTT + CEA-608 CC & AD)',
       url: `${baseUrl}/playlist.m3u?format=hls${groupQuery}`,
     },
     {
       key: 'ts',
       label: 'M3U Playlist — HTTP Unicast MPEG-TS',
-      note: 'TiviMate, VLC, Kodi, Android TV, Fire TV (lowest latency)',
+      note: 'TiviMate, VLC, Kodi, Android TV, Fire TV (lowest latency, all audio/subtitle PIDs)',
       url: `${baseUrl}/playlist.m3u?format=ts${groupQuery}`,
     },
     {
       key: 'epg',
       label: 'XMLTV EPG Guide URL',
-      note: 'Channel numbers, names, and logos for IPTV apps',
+      note: 'Channel numbers, names, and logos for IPTV apps & Jellyfin',
       url: `${baseUrl}/epg.xml`,
     },
     {

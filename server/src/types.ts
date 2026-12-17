@@ -16,6 +16,7 @@ export interface Channel {
   alwaysOn: boolean;
   enabled: boolean;
   preserveCaptions: boolean;
+  extractWebVttCaptions: boolean;
   preserveAudioDescription: boolean;
   audioDescriptionTrackIndex: number | null;
   captionLanguage: string;
@@ -41,6 +42,11 @@ export interface GatewaySettings {
   iptvCorsOrigins: string;
   iptvCorsAllowPrivateNetwork: boolean;
   apiCorsOrigins: string;
+  portalEnabled: boolean;
+  portalTitle: string;
+  portalAccentColor: string;
+  portalAccessibilityStatement: string;
+  vodMediaDir: string;
 }
 
 export interface BrandingInfo {
@@ -49,6 +55,10 @@ export interface BrandingInfo {
   loginNotice: string;
   footerText: string;
   logoUrl: string;
+  portalEnabled?: boolean;
+  portalTitle?: string;
+  portalAccentColor?: string;
+  portalAccessibilityStatement?: string;
 }
 
 export interface StoreData {
@@ -91,6 +101,7 @@ export interface ChannelRuntimeStatus {
   lastError: string | null;
   activeAudioTracks?: ProbedAudioTrack[];
   captionsSignaled?: boolean;
+  webvttCaptionsActive?: boolean;
 }
 
 export interface ProbeResult {
@@ -124,6 +135,7 @@ export interface ImportChannelInput {
   alwaysOn?: boolean;
   enabled?: boolean;
   preserveCaptions?: boolean;
+  extractWebVttCaptions?: boolean;
   preserveAudioDescription?: boolean;
   audioDescriptionTrackIndex?: number | null;
   captionLanguage?: string;
@@ -340,6 +352,10 @@ export interface ExecutiveMetricsResponse {
     audioDescriptionPassthroughChannels: number;
     adaConfiguredChannels: number;
     adaCoveragePercent: number;
+    webvttEnabledChannels?: number;
+    vodTotalAssets?: number;
+    vodCompliantAssets?: number;
+    vodAdaCoveragePercent?: number;
   };
   host: {
     cpuCores: number;
@@ -369,5 +385,192 @@ export interface ExecutiveMetricsResponse {
     daily30d: DailyMetricPoint[];
   };
 }
+
+// --- Phase 1: HDHomeRun OTA Tuner Discovery & Import ---
+
+export interface HdhrDeviceInfo {
+  host: string;
+  friendlyName: string;
+  modelNumber: string;
+  deviceId: string;
+  firmwareName: string;
+  firmwareVersion: string;
+  tunerCount: number | null;
+  baseUrl: string;
+  lineupUrl: string;
+}
+
+export interface HdhrLineupChannel {
+  guideNumber: string;
+  guideName: string;
+  url: string;
+  hd: boolean;
+  favorite: boolean;
+  drm: boolean;
+  videoCodec: string;
+  audioCodec: string;
+  suggestedNumber: number;
+  recommendedProfile: TranscodeProfile;
+  recommendedDeinterlace: boolean;
+  alreadyImported: boolean;
+}
+
+export interface HdhrScanResult {
+  device: HdhrDeviceInfo;
+  channels: HdhrLineupChannel[];
+  totalCount: number;
+  drmCount: number;
+  duplicateCount: number;
+}
+
+// --- Phase 1 & 3: Jellyfin Integration ---
+
+export interface JellyfinConfig {
+  enabled: boolean;
+  serverUrl: string;
+  publicUrl: string;
+  apiKeyEncrypted?: string;
+  userId: string;
+  includedLibraries: string[];
+}
+
+export interface PublicJellyfinConfig extends Omit<JellyfinConfig, 'apiKeyEncrypted'> {
+  hasApiKey: boolean;
+}
+
+export interface JellyfinLibraryInfo {
+  id: string;
+  name: string;
+  collectionType: string;
+  itemCount?: number;
+}
+
+export interface JellyfinTestResult {
+  ok: boolean;
+  latencyMs: number;
+  serverName?: string;
+  version?: string;
+  resolvedUserId?: string;
+  libraries?: JellyfinLibraryInfo[];
+  error?: string;
+}
+
+// --- Phase 2: VOD ADA Compliance Audit & Intake ---
+
+export type VodAdaStatus = 'compliant' | 'extractable' | 'missing_captions';
+
+export interface VodSubtitleInfo {
+  fileName?: string;
+  language: string;
+  label: string;
+  format: string;
+  isSdh: boolean;
+  source: 'sidecar' | 'embedded' | 'cea608';
+  streamIndex?: number;
+}
+
+export interface VodAudioInfo {
+  audioIndex: number;
+  codec: string;
+  channels: number;
+  language: string;
+  title: string;
+  isAudioDescription: boolean;
+}
+
+export interface VodAssetAudit {
+  id: string;
+  relativePath: string;
+  library: string;
+  title: string;
+  fileName: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  durationSeconds: number | null;
+  videoCodec: string | null;
+  width: number | null;
+  height: number | null;
+  hasExternalCaptions: boolean;
+  hasEmbeddedSubtitles: boolean;
+  hasClosedCaptions: boolean;
+  hasAudioDescription: boolean;
+  subtitles: VodSubtitleInfo[];
+  audioTracks: VodAudioInfo[];
+  adaStatus: VodAdaStatus;
+  adaNotes: string;
+}
+
+export interface VodAuditSummary {
+  configuredDir: string;
+  dirExists: boolean;
+  scannedAt: string;
+  totalAssets: number;
+  compliantCount: number;
+  extractableCount: number;
+  missingCaptionsCount: number;
+  withAudioDescriptionCount: number;
+  adaCoveragePercent: number;
+  assets: VodAssetAudit[];
+}
+
+// --- Phase 3: Public Branded WCAG 2.1 AA /watch Portal ---
+
+export interface PortalChannel {
+  id: string;
+  number: number;
+  name: string;
+  group: string;
+  logoUrl: string;
+  hlsUrl: string;
+  tsUrl: string;
+  preserveCaptions: boolean;
+  extractWebVttCaptions: boolean;
+  preserveAudioDescription: boolean;
+  captionLanguage: string;
+  state: StreamState;
+  viewers: number;
+  webvttCaptionsActive: boolean;
+}
+
+export interface PortalVodLibrary {
+  id: string;
+  name: string;
+  source: 'jellyfin' | 'local';
+  collectionType: string;
+  itemCount?: number;
+}
+
+export interface PortalVodCaptionTrack {
+  label: string;
+  language: string;
+  url: string;
+  isSdh: boolean;
+}
+
+export interface PortalVodAudioTrack {
+  index: number;
+  label: string;
+  language: string;
+  isAudioDescription: boolean;
+}
+
+export interface PortalVodItem {
+  id: string;
+  source: 'jellyfin' | 'local';
+  libraryId: string;
+  libraryName: string;
+  title: string;
+  overview: string;
+  date: string | null;
+  durationSeconds: number | null;
+  thumbnailUrl: string | null;
+  streamUrl: string;
+  streamType: 'hls' | 'mp4';
+  captions: PortalVodCaptionTrack[];
+  audioTracks: PortalVodAudioTrack[];
+  hasCaptions: boolean;
+  hasAudioDescription: boolean;
+}
+
 
 

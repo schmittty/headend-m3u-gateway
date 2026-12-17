@@ -9,6 +9,9 @@ import {
   Check,
   Download,
   Trash2,
+  Tv,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from '../api';
 import { copyTextToClipboard } from '../clipboard';
@@ -16,6 +19,8 @@ import type {
   BrandingInfo,
   GatewaySettings,
   HealthInfo,
+  JellyfinConfig,
+  JellyfinTestResult,
   MetricsApiConfig,
   UserRole,
 } from '../types';
@@ -64,6 +69,14 @@ export const SystemView: React.FC<Props> = ({
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  // Jellyfin integration & branding CSS state
+  const [jfCfg, setJfCfg] = useState<JellyfinConfig | null>(null);
+  const [jfApiKeyInput, setJfApiKeyInput] = useState('');
+  const [jfCss, setJfCss] = useState('');
+  const [jfCssUrl, setJfCssUrl] = useState('');
+  const [jfBusy, setJfBusy] = useState(false);
+  const [jfTestResult, setJfTestResult] = useState<JellyfinTestResult | null>(null);
+
   const isAdmin = role === 'admin';
 
   useEffect(() => {
@@ -73,8 +86,14 @@ export const SystemView: React.FC<Props> = ({
   const loadMetricsCfg = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const cfg = await api.getMetricsConfig();
+      const [cfg, jf] = await Promise.all([
+        api.getMetricsConfig(),
+        api.getJellyfinConfig(),
+      ]);
       setMetricsCfg(cfg);
+      setJfCfg(jf.config);
+      setJfCss(jf.brandingCss);
+      setJfCssUrl(jf.brandingCssUrl);
     } catch {
       // non-admin or unavailable
     }
@@ -83,6 +102,52 @@ export const SystemView: React.FC<Props> = ({
   useEffect(() => {
     loadMetricsCfg();
   }, [loadMetricsCfg]);
+
+  const handleSaveJellyfin = async () => {
+    if (!isAdmin || !jfCfg) return;
+    setJfBusy(true);
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const res = await api.updateJellyfinConfig({
+        enabled: jfCfg.enabled,
+        serverUrl: jfCfg.serverUrl,
+        publicUrl: jfCfg.publicUrl,
+        userId: jfCfg.userId,
+        includedLibraries: jfCfg.includedLibraries,
+        apiKey: jfApiKeyInput.trim() || undefined,
+      });
+      setJfCfg(res.config);
+      setJfApiKeyInput('');
+      setSavedMsg('Jellyfin integration settings saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save Jellyfin settings');
+    } finally {
+      setJfBusy(false);
+    }
+  };
+
+  const handleTestJellyfin = async () => {
+    if (!isAdmin || !jfCfg) return;
+    setJfBusy(true);
+    setError(null);
+    setJfTestResult(null);
+    try {
+      const res = await api.testJellyfinConnection({
+        serverUrl: jfCfg.serverUrl,
+        apiKey: jfApiKeyInput.trim() || undefined,
+        userId: jfCfg.userId,
+      });
+      setJfTestResult(res);
+      if (res.ok && res.resolvedUserId && !jfCfg.userId) {
+        setJfCfg((prev) => (prev ? { ...prev, userId: res.resolvedUserId || '' } : prev));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Jellyfin connection test failed');
+    } finally {
+      setJfBusy(false);
+    }
+  };
 
   const handleCopy = async (key: string, value: string) => {
     if (await copyTextToClipboard(value)) {
@@ -576,6 +641,109 @@ export const SystemView: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Branded /watch Portal (Zero-Login) & Shared VOD Media Directory */}
+        <div className="gw-card space-y-4 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">Branded Viewer Portal (/watch — Zero Login) &amp; VOD Directory</h2>
+              <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                WCAG 2.1 AA Live TV &amp; On-Demand portal designed for 6,000+ internal employees with no sign-in required.
+              </p>
+            </div>
+            <a
+              href="/watch"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="gw-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+            >
+              Open /watch Portal
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+            <input
+              type="checkbox"
+              disabled={!isAdmin}
+              checked={form.portalEnabled}
+              onChange={(e) => setForm({ ...form, portalEnabled: e.target.checked })}
+            />
+            Enable zero-login branded viewer portal at <code>/watch</code>
+          </label>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label htmlFor="sys-portal-title" className="mb-1 block text-xs font-medium">
+                Portal Display Title (optional)
+              </label>
+              <input
+                id="sys-portal-title"
+                type="text"
+                disabled={!isAdmin}
+                value={form.portalTitle}
+                onChange={(e) => setForm({ ...form, portalTitle: e.target.value })}
+                placeholder="Defaults to Application title"
+                className="gw-input w-full px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="sys-portal-accent" className="mb-1 block text-xs font-medium">
+                Brand Accent Color (Portal &amp; Jellyfin CSS)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  aria-label="Pick brand accent color"
+                  disabled={!isAdmin}
+                  value={/^#[0-9a-fA-F]{6}$/.test(form.portalAccentColor) ? form.portalAccentColor : '#0f7f72'}
+                  onChange={(e) => setForm({ ...form, portalAccentColor: e.target.value })}
+                  className="h-8 w-10 cursor-pointer rounded border bg-transparent"
+                  style={{ borderColor: 'var(--border)' }}
+                />
+                <input
+                  id="sys-portal-accent"
+                  type="text"
+                  disabled={!isAdmin}
+                  value={form.portalAccentColor}
+                  onChange={(e) => setForm({ ...form, portalAccentColor: e.target.value })}
+                  placeholder="#0f7f72"
+                  className="gw-input min-w-0 flex-1 px-2.5 py-2 font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="sys-vod-dir" className="mb-1 block text-xs font-medium">
+                Shared VOD Media Directory (Meetings / Trainings)
+              </label>
+              <input
+                id="sys-vod-dir"
+                type="text"
+                disabled={!isAdmin}
+                value={form.vodMediaDir}
+                onChange={(e) => setForm({ ...form, vodMediaDir: e.target.value })}
+                placeholder="/app/vod-media"
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label htmlFor="sys-ada-statement" className="mb-1 block text-xs font-medium">
+                ADA &amp; WCAG 2.1 AA Accessibility Statement (shown in /watch portal)
+              </label>
+              <textarea
+                id="sys-ada-statement"
+                rows={2}
+                disabled={!isAdmin}
+                value={form.portalAccessibilityStatement}
+                onChange={(e) => setForm({ ...form, portalAccessibilityStatement: e.target.value })}
+                className="gw-input w-full px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Network & Streaming */}
         <div className="gw-card space-y-4 p-5">
           <h2 className="text-sm font-semibold">Network &amp; Streaming Engine</h2>
@@ -739,6 +907,178 @@ export const SystemView: React.FC<Props> = ({
           )}
         </div>
       </form>
+
+      {/* Stock Jellyfin Media Server Integration & Custom Branding CSS */}
+      {isAdmin && jfCfg && (
+        <div className="gw-card space-y-4 p-5 text-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <Tv className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <div>
+                <h2 className="text-sm font-semibold">Stock Jellyfin Integration &amp; Smart TV Branding CSS</h2>
+                <p className="mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Connect a stock Jellyfin server to surface Meetings, Trainings, and Media Group VOD libraries inside the zero-login <code>/watch</code> portal (API key stays encrypted server-side) and generate Custom Branding CSS for Web, LG webOS, and Samsung Tizen 6+.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              checked={jfCfg.enabled}
+              onChange={(e) => setJfCfg({ ...jfCfg, enabled: e.target.checked })}
+            />
+            Enable Jellyfin VOD integration in <code>/watch</code> portal
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="jf-server-url" className="mb-1 block font-medium">
+                Jellyfin Server URL (internal backend connection)
+              </label>
+              <input
+                id="jf-server-url"
+                type="text"
+                value={jfCfg.serverUrl}
+                onChange={(e) => setJfCfg({ ...jfCfg, serverUrl: e.target.value })}
+                placeholder="http://127.0.0.1:8096"
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="jf-public-url" className="mb-1 block font-medium">
+                Jellyfin Public / TV URL (optional, shown in Smart TV setup guide)
+              </label>
+              <input
+                id="jf-public-url"
+                type="text"
+                value={jfCfg.publicUrl}
+                onChange={(e) => setJfCfg({ ...jfCfg, publicUrl: e.target.value })}
+                placeholder="http://tv.pbcgov.org"
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="jf-api-key" className="mb-1 block font-medium">
+                Jellyfin API Key {jfCfg.hasApiKey ? '(stored encrypted — leave blank to keep)' : ''}
+              </label>
+              <input
+                id="jf-api-key"
+                type="password"
+                value={jfApiKeyInput}
+                onChange={(e) => setJfApiKeyInput(e.target.value)}
+                placeholder={jfCfg.hasApiKey ? '••••••••••••••••' : 'Dashboard → API Keys → +'}
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="jf-user-id" className="mb-1 block font-medium">
+                Jellyfin Viewer User ID (optional — auto-detected on Test)
+              </label>
+              <input
+                id="jf-user-id"
+                type="text"
+                value={jfCfg.userId}
+                onChange={(e) => setJfCfg({ ...jfCfg, userId: e.target.value })}
+                placeholder="Blank = auto-detect"
+                className="gw-input w-full px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={jfBusy}
+              onClick={handleTestJellyfin}
+              className="gw-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${jfBusy ? 'animate-spin' : ''}`} />
+              Test Connection
+            </button>
+            <button
+              type="button"
+              disabled={jfBusy}
+              onClick={handleSaveJellyfin}
+              className="gw-btn-primary px-3.5 py-1.5 text-xs"
+            >
+              {jfBusy ? 'Saving...' : 'Save Jellyfin settings'}
+            </button>
+          </div>
+
+          {jfTestResult && (
+            <div
+              className="rounded-md border p-3"
+              style={{
+                backgroundColor: jfTestResult.ok ? 'var(--ok-bg)' : 'var(--danger-bg)',
+                borderColor: jfTestResult.ok ? 'var(--ok-border)' : 'var(--danger-border)',
+                color: jfTestResult.ok ? 'var(--ok-text)' : 'var(--danger-text)',
+              }}
+            >
+              {jfTestResult.ok ? (
+                <div>
+                  <div className="font-semibold">
+                    Connected to {jfTestResult.serverName} (v{jfTestResult.version}) in {jfTestResult.latencyMs}ms
+                  </div>
+                  <div className="mt-1">
+                    Discovered VOD Libraries:{' '}
+                    {jfTestResult.libraries && jfTestResult.libraries.length > 0
+                      ? jfTestResult.libraries.map((l) => l.name).join(', ')
+                      : 'None yet (add Movies/Shows/Videos libraries in Jellyfin)'}
+                  </div>
+                </div>
+              ) : (
+                <div>{jfTestResult.error || 'Connection failed'}</div>
+              )}
+            </div>
+          )}
+
+          {/* Zero-Login Viewer Mode Tip + Custom Branding CSS */}
+          <div
+            className="space-y-3 rounded-md border p-4"
+            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold">Generated Jellyfin Custom Branding CSS</div>
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Paste into <strong>Jellyfin Dashboard → General → Custom CSS</strong> (applies to Web, LG webOS, Samsung Tizen 6+, Desktop). For 6,000+ internal TV viewers without logins, create one read-only passwordless Jellyfin user (e.g. <code>Employee TV</code>).
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {jfCssUrl && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('jf-css-url', jfCssUrl)}
+                    className="gw-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px]"
+                  >
+                    {copiedKey === 'jf-css-url' ? <Check className="h-3.5 w-3.5" style={{ color: 'var(--accent-text)' }} /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedKey === 'jf-css-url' ? 'Copied URL' : 'Copy CSS URL'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleCopy('jf-css', jfCss)}
+                  className="gw-btn-primary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px]"
+                >
+                  {copiedKey === 'jf-css' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedKey === 'jf-css' ? 'Copied CSS' : 'Copy Custom CSS'}
+                </button>
+              </div>
+            </div>
+            <pre
+              className="max-h-40 overflow-auto rounded border p-2.5 font-mono text-[11px]"
+              style={{ backgroundColor: 'var(--bg-input)', borderColor: 'var(--border)' }}
+            >
+              {jfCss}
+            </pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

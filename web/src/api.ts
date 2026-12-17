@@ -156,4 +156,94 @@ export const api = {
     jsonFetch<{ config: import('./types').MetricsApiConfig }>('/api/metrics/key', {
       method: 'DELETE',
     }),
+
+  // Phase 1: HDHomeRun OTA Tuner Discovery & Import
+  scanHdhr: (host: string) =>
+    jsonFetch<import('./types').HdhrScanResult>('/api/channels/hdhr/scan', {
+      method: 'POST',
+      body: JSON.stringify({ host }),
+    }),
+  importHdhr: (payload: {
+    deviceName?: string;
+    skipDuplicates?: boolean;
+    channels: Array<{
+      number?: number;
+      name: string;
+      group?: string;
+      tvgId?: string;
+      guideNumber?: string;
+      sourceUrl: string;
+      profile?: import('./types').TranscodeProfile;
+      deinterlace?: boolean;
+      preserveCaptions?: boolean;
+      extractWebVttCaptions?: boolean;
+      preserveAudioDescription?: boolean;
+    }>;
+  }) =>
+    jsonFetch<{ imported: number; skipped: number; channels: Channel[] }>('/api/channels/hdhr/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Phase 1 & 3: Jellyfin Integration & Custom Branding CSS (Admin)
+  getJellyfinConfig: () =>
+    jsonFetch<{
+      config: import('./types').JellyfinConfig;
+      brandingCss: string;
+      brandingCssUrl: string;
+    }>('/api/integrations/jellyfin'),
+  updateJellyfinConfig: (
+    patch: Partial<import('./types').JellyfinConfig> & { apiKey?: string; clearApiKey?: boolean }
+  ) =>
+    jsonFetch<{ config: import('./types').JellyfinConfig }>('/api/integrations/jellyfin', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  testJellyfinConnection: (draft: { serverUrl?: string; apiKey?: string; userId?: string }) =>
+    jsonFetch<import('./types').JellyfinTestResult>('/api/integrations/jellyfin/test', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+    }),
+
+  // Phase 2: VOD ADA Compliance Audit & Remediation
+  getVodAudit: () => jsonFetch<import('./types').VodAuditSummary>('/api/vod/audit'),
+  extractVodCaptions: (assetId: string, language = 'en') =>
+    jsonFetch<{ outputFileName: string; method: string; bytes: number }>('/api/vod/extract-captions', {
+      method: 'POST',
+      body: JSON.stringify({ assetId, language }),
+    }),
+  uploadVodCaptions: (payload: { assetId: string; content: string; language?: string; isSdh?: boolean }) =>
+    jsonFetch<{ outputFileName: string; bytes: number }>('/api/vod/upload-captions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+
+// Public / LAN Viewer Portal API (/watch — no admin login required)
+async function publicJsonFetch<T>(url: string): Promise<T> {
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.error || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const portalApi = {
+  getConfig: () => publicJsonFetch<import('./types').PortalConfigResponse>('/api/portal/config'),
+  getLiveChannels: () => publicJsonFetch<{ channels: import('./types').PortalChannel[] }>('/api/portal/live'),
+  getVodLibraries: () =>
+    publicJsonFetch<{ libraries: import('./types').PortalVodLibrary[]; warnings: string[] }>(
+      '/api/portal/vod/libraries'
+    ),
+  getVodItems: (params?: { libraryId?: string; search?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.libraryId) sp.set('libraryId', params.libraryId);
+    if (params?.search) sp.set('search', params.search);
+    const qs = sp.toString();
+    return publicJsonFetch<{ items: import('./types').PortalVodItem[]; warnings: string[] }>(
+      `/api/portal/vod/items${qs ? `?${qs}` : ''}`
+    );
+  },
+};
+

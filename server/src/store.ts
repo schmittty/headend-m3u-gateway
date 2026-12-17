@@ -20,6 +20,12 @@ const DEFAULT_SETTINGS: GatewaySettings = {
   iptvCorsOrigins: '*',
   iptvCorsAllowPrivateNetwork: true,
   apiCorsOrigins: '',
+  portalEnabled: true,
+  portalTitle: '',
+  portalAccentColor: '#0f7f72',
+  portalAccessibilityStatement:
+    'This streaming portal conforms to WCAG 2.1 Level AA and preserves Closed Captions (CEA-608/708 & WebVTT) and Audio Description (AD/SAP) tracks. For accessibility assistance or caption requests, contact the Broadcast & Media Operations team.',
+  vodMediaDir: process.env.VOD_MEDIA_DIR || '',
 };
 
 export function slugifyId(name: string, number: number): string {
@@ -77,6 +83,7 @@ export class ConfigStore {
       alwaysOn: Boolean(raw.alwaysOn),
       enabled: raw.enabled ?? true,
       preserveCaptions: raw.preserveCaptions ?? true,
+      extractWebVttCaptions: raw.extractWebVttCaptions ?? true,
       preserveAudioDescription: raw.preserveAudioDescription ?? true,
       audioDescriptionTrackIndex: adIdx,
       captionLanguage: (raw.captionLanguage || 'en').trim().toLowerCase().slice(0, 8) || 'en',
@@ -202,6 +209,11 @@ export class ConfigStore {
       loginNotice: s.loginNotice ?? DEFAULT_SETTINGS.loginNotice,
       footerText: s.footerText ?? DEFAULT_SETTINGS.footerText,
       logoUrl: logo ? `/branding/logo?v=${logo.mtimeMs}` : '',
+      portalEnabled: s.portalEnabled ?? true,
+      portalTitle: s.portalTitle || s.serverName || DEFAULT_SETTINGS.serverName,
+      portalAccentColor: s.portalAccentColor || DEFAULT_SETTINGS.portalAccentColor,
+      portalAccessibilityStatement:
+        s.portalAccessibilityStatement || DEFAULT_SETTINGS.portalAccessibilityStatement,
     };
   }
 
@@ -229,6 +241,12 @@ export class ConfigStore {
         ? Boolean(patch.iptvCorsAllowPrivateNetwork)
         : next.iptvCorsAllowPrivateNetwork;
     next.apiCorsOrigins = (next.apiCorsOrigins ?? '').trim();
+    next.portalEnabled = patch.portalEnabled !== undefined ? Boolean(patch.portalEnabled) : (next.portalEnabled ?? true);
+    next.portalTitle = (next.portalTitle ?? '').trim();
+    const rawAccent = (next.portalAccentColor || DEFAULT_SETTINGS.portalAccentColor).trim();
+    next.portalAccentColor = /^#[0-9a-fA-F]{6}$/.test(rawAccent) ? rawAccent : DEFAULT_SETTINGS.portalAccentColor;
+    next.portalAccessibilityStatement = (next.portalAccessibilityStatement ?? '').trim();
+    next.vodMediaDir = (next.vodMediaDir ?? '').trim();
     this.data.settings = next;
     this.persist();
     return this.getSettings();
@@ -271,6 +289,7 @@ export class ConfigStore {
       alwaysOn: Boolean(input.alwaysOn),
       enabled: input.enabled ?? true,
       preserveCaptions: input.preserveCaptions ?? true,
+      extractWebVttCaptions: input.extractWebVttCaptions ?? true,
       preserveAudioDescription: input.preserveAudioDescription ?? true,
       audioDescriptionTrackIndex: adIdx,
       captionLanguage: (input.captionLanguage || 'en').trim().toLowerCase().slice(0, 8) || 'en',
@@ -310,6 +329,10 @@ export class ConfigStore {
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled,
       preserveCaptions:
         patch.preserveCaptions !== undefined ? Boolean(patch.preserveCaptions) : existing.preserveCaptions,
+      extractWebVttCaptions:
+        patch.extractWebVttCaptions !== undefined
+          ? Boolean(patch.extractWebVttCaptions)
+          : existing.extractWebVttCaptions,
       preserveAudioDescription:
         patch.preserveAudioDescription !== undefined
           ? Boolean(patch.preserveAudioDescription)
@@ -360,6 +383,7 @@ export class ConfigStore {
         alwaysOn: Boolean(input.alwaysOn),
         enabled: input.enabled ?? true,
         preserveCaptions: input.preserveCaptions ?? true,
+        extractWebVttCaptions: input.extractWebVttCaptions ?? true,
         preserveAudioDescription: input.preserveAudioDescription ?? true,
         audioDescriptionTrackIndex: null,
         captionLanguage: (input.captionLanguage || 'en').trim().toLowerCase().slice(0, 8) || 'en',
