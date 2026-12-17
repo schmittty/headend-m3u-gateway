@@ -1,91 +1,106 @@
-# Headend M3U Gateway — User and TV Setup Guide
+# PBC TV & Media — Employee & Smart TV User Guide
 
-This guide explains how to watch live facility TV channels on Apple TV, Roku, Android TV, Fire TV, Smart TVs, and computers using standard M3U/IPTV player apps.
-
----
-
-## 1. Before You Begin
-
-Obtain the following information from your IT / AV administrator:
-- **HLS Playlist URL** (for Apple TV, Roku, Smart TVs, iOS, Wi-Fi devices):
-  `http://<SERVER_IP>:8888/playlist.m3u?format=hls`
-- **Unicast MPEG-TS Playlist URL** (for Android TV / TiviMate / VLC on wired or fast Wi-Fi):
-  `http://<SERVER_IP>:8888/playlist.m3u?format=ts`
-- **EPG / Channel Guide URL** (optional):
-  `http://<SERVER_IP>:8888/epg.xml`
-
-> **Note:** Your TV or streaming device must be connected to the facility network (wired Ethernet or authorized corporate/AV Wi-Fi).
+Watch **Live Broadcast TV** (cable & local over-the-air channels) and **On-Demand Videos** (recorded Board Meetings, Employee Trainings, and PBC Media Productions) anywhere on the internal network — **no personal login or password required**.
 
 ---
 
-## 2. Device Setup Instructions
+## 1. Fastest Way to Watch: Your Web Browser (Zero Login)
 
-### Apple TV, iPhone, and iPad
-Recommended apps from the App Store: **UHF**, **IPTVX**, or **VLC**.
+Works on Windows, macOS, Chromebooks, conference-room PCs, tablets, and Smart TV browsers.
 
-**Using UHF or IPTVX:**
-1. Open the app and choose **Add Playlist** → **M3U URL**.
-2. Enter a name (for example, `Facility TV`).
-3. Paste the **HLS Playlist URL**: `http://<SERVER_IP>:8888/playlist.m3u?format=hls`
-4. Optionally add the **EPG URL**: `http://<SERVER_IP>:8888/epg.xml`
-5. Save and select any channel to begin watching.
+1. Open Chrome, Edge, Safari, or Firefox while connected to the internal network.
+2. Go to:
+   ```text
+   http://m3u.pbcgov.org/watch
+   ```
+3. **No sign-in required.** Live TV begins immediately:
+   - Click **Live TV** in the top bar to switch between local, news, weather, and PBC channels (filter by channel name, number, or group).
+   - Click **On-Demand Library** to browse and search recorded **Public Meetings**, **Employee Trainings**, and **PBC Media Productions**.
 
-**Using VLC:**
-1. Open VLC and go to **Network** → **Open Network Stream**.
-2. Enter `http://<SERVER_IP>:8888/playlist.m3u?format=hls` and select **Open**.
+### Accessibility & ADA Controls in the `/watch` Portal
+This portal conforms to **WCAG 2.1 Level AA** and supports full broadcast & on-demand accessibility:
 
----
+- **Closed Captions (`CC`):** Click **Captions: ON / OFF** (or press **`C`**) to toggle closed captions, or pick a specific track from the dropdown.
+- **Customize Caption Appearance:** Click **Caption Style** to adjust:
+  - **Text Size:** `100%`, `125%`, `150%`, or `200%`
+  - **Text Color:** `White` or `High-Visibility Yellow`
+  - **Background Opacity:** `85% Black`, `100% Solid Black (Max Contrast)`, or `40% Semi-Transparent`
+- **Audio Description (`AD`):** When an Audio Description track is available on a channel or video, click **Audio Description ON / OFF** (or press **`A`**), or choose the `[AD]` track from the audio menu.
+- **Display Contrast Mode:** Use the top-right theme buttons to switch between **Light**, **Dark**, and **WCAG AAA High-Contrast** mode.
+- **Download Transcript / Captions:** On recorded On-Demand videos, click **Download Captions (`.vtt`)** to save the caption file.
 
-### Roku
-Recommended channels from the Roku Channel Store: **IPTV Smarters**, **M3U Playlist Player**, or equivalent M3U player.
-
-1. Install and open the M3U player app on your Roku.
-2. Choose **Add Playlist / Load M3U URL**.
-3. Enter the **HLS Playlist URL**: `http://<SERVER_IP>:8888/playlist.m3u?format=hls`
-4. Save and refresh the channel list.
-
----
-
-### Android TV, Google TV, and Amazon Fire TV
-Recommended apps: **TiviMate**, **Televizo**, **Kodi (PVR IPTV Simple Client)**, or **VLC**.
-
-**Using TiviMate or Televizo:**
-1. Open the app and select **Add Playlist** → **M3U Playlist**.
-2. Enter the **Unicast MPEG-TS Playlist URL** for fastest channel switching:
-   `http://<SERVER_IP>:8888/playlist.m3u?format=ts`
-   *(If on a congested Wi-Fi network, use the `?format=hls` URL instead.)*
-3. When prompted for an EPG source, enter `http://<SERVER_IP>:8888/epg.xml` (optional).
-4. Finish setup and browse channels by number or group.
+### Keyboard Shortcuts (`/watch`)
+| Key | Action |
+| :---: | :--- |
+| **`C`** | Toggle Closed Captions On / Off |
+| **`A`** | Toggle Audio Description (when available) |
+| **`M`** | Mute / Unmute audio |
+| **`F`** | Toggle Fullscreen video |
+| **`?`** | Show / hide Keyboard Shortcuts guide |
+| **`Esc`** | Close any open dialog |
 
 ---
 
-### Smart TVs (LG webOS / Samsung Tizen)
-Recommended apps from the TV app store: **IPTV Smarters**, **SS IPTV**, or **Smart IPTV**.
+## 2. Watching on Smart TVs & Streaming Devices (Free Jellyfin App)
 
-1. Open the IPTV app and select **Add M3U Playlist** (or upload the URL via the app's companion web portal if required by the app).
-2. Enter the **HLS Playlist URL**: `http://<SERVER_IP>:8888/playlist.m3u?format=hls`
-3. Reload the playlist to display all channels.
+Use the free official **Jellyfin** app on any supported Smart TV or streaming box to watch **Live TV (with Program Guide)** and **On-Demand Libraries** from your TV remote.
+
+> **Before You Start:** Confirm the TV or streaming device is connected to the internal network, and have your TV Server URL ready from IT: **`http://tv.pbcgov.org`** *(or `http://151.132.110.113:8096`)*.
+
+### One-Time 3-Step TV Setup (No Password Required)
+1. Install the free **Jellyfin** app from your device's official app store (see platform table below).
+2. Open the app and enter the Server Address: **`http://tv.pbcgov.org`** *(or `http://151.132.110.113:8096`)* → select **Connect**.
+3. On the user selection screen, select **`Employee TV`** (no password required). The TV stays signed in automatically across reboots!
+
+### Platform-Specific Guide
+| Device | Official Free App | Store / Notes |
+| :--- | :--- | :--- |
+| **LG Smart TV (webOS)** | **Jellyfin** | Install from **LG Content Store**. Displays the full PBC branded theme & logo automatically. |
+| **Samsung Smart TV (Tizen 6+)** | **Jellyfin** | Install from **Samsung Apps Store** (2021+ models). Displays the full PBC branded theme & logo automatically. |
+| **Amazon Fire TV / Fire Stick** | **Jellyfin for Fire TV** | Install from **Amazon Appstore**. Use the remote D-pad to browse **Live TV**, **Public Meetings**, **Employee Trainings**, and **PBC Media**. |
+| **Android TV / Google TV** | **Jellyfin for Android TV** | Install from **Google Play Store**. |
+| **Roku** | **Jellyfin** | Install from **Roku Channel Store**. |
+| **Apple TV** | **Swiftfin** *(official Jellyfin tvOS app)* | Install from **Apple App Store**. Enter the server URL and tap **`Employee TV`**. |
+| **iPhone / iPad / Android Phone** | **Jellyfin** or **Swiftfin** | Install from App Store / Google Play, or simply open `http://m3u.pbcgov.org/watch` in Safari/Chrome. |
+
+### Turning On Closed Captions (CC) & Audio Description (AD) on Your TV
+- **While watching Live TV or On-Demand in Jellyfin:**
+  1. Press **OK / Select** or **Down** on your TV remote to bring up the on-screen player controls.
+  2. Select the **CC / Subtitles** icon to enable **English Closed Captions (WebVTT / SDH / CC1)**.
+  3. Select the **Audio / Speaker** icon to switch between **Main Audio** and **Audio Description (AD)** when available.
+- **Tip for Roku & Apple TV:** You can also customize system-wide Closed Caption font size, color, and background box in your **Roku Settings → Accessibility → Captions** or **Apple TV Settings → Accessibility → Subtitles and Captioning**.
 
 ---
 
-### Windows, macOS, and Linux (VLC Media Player)
-1. Open **VLC Media Player**.
-2. Select **Media** → **Open Network Stream** (or **File** → **Open Network** on macOS).
-3. Enter `http://<SERVER_IP>:8888/playlist.m3u?format=ts` (or `?format=hls`) and click **Play**.
-4. Open the **Playlist** view (`Ctrl+L` on Windows/Linux, `Cmd+Option+P` on macOS) to switch between channels.
+## 3. Optional: Direct Live TV Players (VLC / TiviMate / UHF)
+
+For AV technicians, control rooms, or dedicated Live TV signage players that use standard M3U playlists directly:
+
+- **HLS Playlist (Recommended — Apple TV, Roku, Smart TVs, Web, Wi-Fi):**
+  ```text
+  http://m3u.pbcgov.org/playlist.m3u?format=hls
+  ```
+- **HTTP Unicast MPEG-TS Playlist (Lowest latency — TiviMate, Android TV, VLC):**
+  ```text
+  http://m3u.pbcgov.org/playlist.m3u?format=ts
+  ```
+- **EPG Channel Guide (XMLTV):**
+  ```text
+  http://m3u.pbcgov.org/epg.xml
+  ```
+
+**Quick VLC Tips (Windows / macOS):**
+- Open **VLC** → **Media → Open Network Stream** (macOS: **File → Open Network**) → paste the playlist URL → click **Play**.
+- **Switch channels on Windows/Linux:** Press **`Ctrl + L`** to toggle the channel list, or **`N`** / **`P`** for Next / Previous channel.
+- **Switch channels on macOS:** Use **`Cmd + Right Arrow`** / **`Cmd + Left Arrow`** for Next / Previous channel, or uncheck **Window → Video** overlay (*Settings → Interface → Show video within the main window*) to view the full channel list.
 
 ---
 
-### Plex, Jellyfin, or Emby (Live TV & DVR)
-1. Open your media server's **Live TV & DVR** settings.
-2. Add a new **HDHomeRun** tuner manually using: `http://<SERVER_IP>:8888/hdhr`
-3. Alternatively, in Jellyfin/Emby, add an **M3U Tuner** pointing to `http://<SERVER_IP>:8888/playlist.m3u?format=ts`.
+## 4. Frequently Asked Questions & Support
 
----
-
-## 3. Common Questions & Quick Troubleshooting
-
-- **First channel load takes 2–4 seconds:** Channels start automatically on demand when the first viewer tunes in. Once active, additional TVs tuning the same channel connect immediately.
-- **No audio or video on Apple TV / Roku:** Contact your administrator — the channel may need to be switched from Remux to H.264/AAC Transcode mode.
-- **Buffering on Wi-Fi:** Switch your player from `?format=ts` to `?format=hls`, which handles Wi-Fi jitter more smoothly.
-- **Channel list changed:** Use the **Refresh / Update Playlist** option inside your TV player app to pull the latest channel lineup from the server.
+- **Why does a live channel take 2–3 seconds the first time I click it?**
+  Lower-traffic channels start automatically on demand when the first viewer tunes in. Once active, anyone else watching that channel connects immediately.
+- **I clicked On-Demand Library on `/watch` or Jellyfin and don't see a recent meeting yet.**
+  New recordings are checked through the ADA caption verification workflow before publishing so captions are ready for all viewers. Contact Media Operations if a meeting is overdue.
+- **Need Accessibility Assistance or Missing Captions?**
+  Click the **ADA** button in the top bar of `http://m3u.pbcgov.org/watch` for the Broadcast & Media Operations accessibility contact details.
