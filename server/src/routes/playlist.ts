@@ -168,14 +168,15 @@ export function createPlaylistRouter(store: ConfigStore, streams: StreamManager)
     streams.attachTsClient(channel, res);
   });
 
-  // HLS variant media playlists (variant_v0.m3u8, variant_a0.m3u8, ...) and .ts segments
+  // HLS variant media playlists (variant_v0.m3u8, variant_a0.m3u8, subs.m3u8), .ts segments, and .vtt caption segments
   router.get('/streams/:id/:segment', (req, res) => {
     const id = String(req.params.id);
     const segment = String(req.params.segment);
-    const isVariantPlaylist = /^variant_[a-zA-Z0-9_-]+\.m3u8$/.test(segment);
+    const isVariantPlaylist = /^variant_[a-zA-Z0-9_-]+\.m3u8$/.test(segment) || segment === 'subs.m3u8';
     const isTsSegment = /^seg_[a-zA-Z0-9_-]+\.ts$/.test(segment);
+    const isVttSegment = /^sub_[a-zA-Z0-9_-]+\.vtt$/.test(segment);
 
-    if (!isVariantPlaylist && !isTsSegment) {
+    if (!isVariantPlaylist && !isTsSegment && !isVttSegment) {
       res.status(400).send('Invalid HLS asset name');
       return;
     }
@@ -195,6 +196,13 @@ export function createPlaylistRouter(store: ConfigStore, streams: StreamManager)
     if (isVariantPlaylist) {
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(assetPath);
+      return;
+    }
+
+    if (isVttSegment) {
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=10');
       res.sendFile(assetPath);
       return;
     }

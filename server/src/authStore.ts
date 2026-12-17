@@ -3,8 +3,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
   ActiveDirectoryConfig,
+  JellyfinConfig,
   MetricsApiConfig,
   PublicActiveDirectoryConfig,
+  PublicJellyfinConfig,
   PublicMetricsApiConfig,
   PublicUser,
   StoredUser,
@@ -23,6 +25,7 @@ interface AuthStoreFile {
   users: StoredUser[];
   activeDirectory: ActiveDirectoryConfig;
   metricsApi: MetricsApiConfig;
+  jellyfin: JellyfinConfig;
 }
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -34,6 +37,15 @@ const DEFAULT_METRICS_API_CONFIG: MetricsApiConfig = {
   apiKeyHash: '',
   apiKeyPrefix: '',
   apiKeyUpdatedAt: null,
+};
+
+const DEFAULT_JELLYFIN_CONFIG: JellyfinConfig = {
+  enabled: false,
+  serverUrl: '',
+  publicUrl: '',
+  apiKeyEncrypted: '',
+  userId: '',
+  includedLibraries: [],
 };
 
 const DEFAULT_AD_CONFIG: ActiveDirectoryConfig = {
@@ -167,9 +179,14 @@ export class AuthStore {
           ...DEFAULT_METRICS_API_CONFIG,
           ...(parsed.metricsApi ?? {}),
         };
+        const jellyfin: JellyfinConfig = {
+          ...DEFAULT_JELLYFIN_CONFIG,
+          ...(parsed.jellyfin ?? {}),
+          includedLibraries: normalizeGroupList(parsed.jellyfin?.includedLibraries),
+        };
         if (users.length > 0) {
           return {
-            data: { version: parsed.version ?? 1, users, activeDirectory: ad, metricsApi },
+            data: { version: parsed.version ?? 1, users, activeDirectory: ad, metricsApi, jellyfin },
             bootstrapped: false,
           };
         }
@@ -200,6 +217,7 @@ export class AuthStore {
       users: [defaultAdmin],
       activeDirectory: { ...DEFAULT_AD_CONFIG },
       metricsApi: { ...DEFAULT_METRICS_API_CONFIG },
+      jellyfin: { ...DEFAULT_JELLYFIN_CONFIG },
     };
     this.saveAtomic(initial);
     return { data: initial, bootstrapped: true };
@@ -647,6 +665,49 @@ export class AuthStore {
     const storedBuf = Buffer.from(storedHash, 'hex');
     if (candBuf.length !== storedBuf.length) return false;
     return crypto.timingSafeEqual(candBuf, storedBuf);
+  }
+
+  getJellyfinConfigPublic(): PublicJellyfinConfig {
+    const jf = this.data.jellyfin ?? DEFAULT_JELLYFIN_CONFIG;
+    return {
+      enabled: Boolean(jf.enabled),
+      serverUrl: jf.serverUrl || '',
+      publicUrl: jf.publicUrl || '',
+      userId: jf.userId || '',
+      includedLibraries: [...(jf.includedLibraries || [])],
+      hasApiKey: Boolean(jf.apiKeyEncrypted && jf.apiKeyEncrypted.length > 0),
+    };
+  }
+
+  getJellyfinApiKey(): string {
+    return this.decryptSecret(this.data.jellyfin?.apiKeyEncrypted);
+  }
+
+  updateJellyfinConfig(
+    patch: Partial<PublicJellyfinConfig> & { apiKey?: string; clearApiKey?: boolean }
+  ): PublicJellyfinConfig {
+    const cur = this.data.jellyfin ?? { ...DEFAULT_JELLYFIN_CONFIG };
+    let nextKeyEncrypted = cur.apiKeyEncrypted || '';
+    if (patch.clearApiKey) {
+      nextKeyEncrypted = '';
+    } else if (typeof patch.apiKey === 'string' && patch.apiKey.trim().length > 0) {
+      nextKeyEncrypted = this.encryptSecret(patch.apiKey.trim());
+    }
+
+    this.data.jellyfin = {
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : cur.enabled,
+      serverUrl: patch.serverUrl !== undefined ? patch.serverUrl.trim().replace(/\/+$/, '') : cur.serverUrl,
+      publicUrl: patch.publicUrl !== undefined ? patch.publicUrl.trim().replace(/\/+$/, '') : cur.publicUrl,
+      apiKeyEncrypted: nextKeyEncrypted,
+      userId: patch.userId !== undefined ? patch.userId.trim() : cur.userId,
+      includedLibraries:
+        patch.includedLibraries !== undefined
+          ? normalizeGroupList(patch.includedLibraries)
+          : cur.includedLibraries,
+    };
+
+    this.persist();
+    return this.getJellyfinConfigPublic();
   }
 }
 

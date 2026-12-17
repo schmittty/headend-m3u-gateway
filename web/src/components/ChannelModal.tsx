@@ -20,6 +20,9 @@ export const ChannelModal: React.FC<Props> = ({ initial, suggestedNumber, onSave
   const [alwaysOn, setAlwaysOn] = useState(initial?.alwaysOn ?? false);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [preserveCaptions, setPreserveCaptions] = useState(initial?.preserveCaptions ?? true);
+  const [extractWebVttCaptions, setExtractWebVttCaptions] = useState(
+    initial?.extractWebVttCaptions ?? true
+  );
   const [preserveAudioDescription, setPreserveAudioDescription] = useState(
     initial?.preserveAudioDescription ?? true
   );
@@ -63,6 +66,7 @@ export const ChannelModal: React.FC<Props> = ({ initial, suggestedNumber, onSave
         alwaysOn,
         enabled,
         preserveCaptions,
+        extractWebVttCaptions,
         preserveAudioDescription,
         audioDescriptionTrackIndex: audioDescriptionTrackIndex === '' ? null : Number(audioDescriptionTrackIndex),
         captionLanguage: captionLanguage.trim() || 'en',
@@ -237,6 +241,18 @@ export const ChannelModal: React.FC<Props> = ({ initial, suggestedNumber, onSave
                   onChange={(e) => setPreserveCaptions(e.target.checked)}
                 />
                 Pass through Closed Captions (CEA-608/708 A/53 &amp; Subtitle PIDs)
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={!preserveCaptions}
+                  checked={preserveCaptions && extractWebVttCaptions}
+                  onChange={(e) => setExtractWebVttCaptions(e.target.checked)}
+                />
+                <span style={{ opacity: preserveCaptions ? 1 : 0.5 }}>
+                  Extract Live HLS WebVTT Captions (Jellyfin Web, Apple TV, Roku)
+                </span>
               </label>
 
               <label className="flex cursor-pointer items-center gap-2">

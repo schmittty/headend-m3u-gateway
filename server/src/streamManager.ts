@@ -31,6 +31,10 @@ interface HlsWorker {
   multiAudio: boolean;
   audioTracks: ProbedAudioTrack[];
   captionsSignaled: boolean;
+  webvttCaptionsActive: boolean;
+  webvttTimer: NodeJS.Timeout | null;
+  webvttBusy: boolean;
+  processedVttSegments: Set<string>;
   startingPromise: Promise<void> | null;
 }
 
@@ -440,13 +444,207 @@ export class StreamManager {
   }
 
   /**
-   * Generates an RFC 8216 Master Playlist with ADA Closed Captions (CEA-608/708)
+   * Formats seconds as WebVTT timestamp HH:MM:SS.mmm.
+   */
+  private formatVttTime(seconds: number): string {
+    const safe = Math.max(0, seconds);
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = Math.floor(safe % 60);
+    const ms = Math.round((safe - Math.floor(safe)) * 1000);
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+  }
+
+  /**
+   * Reads a local .ts segment's start_pts (90kHz) via ffprobe for exact HLS X-TIMESTAMP-MAP alignment.
+   */
+  private async probeSegmentStartPts(segPath: string, ffprobePath: string): Promise<number> {
+    return new Promise((resolve) => {
+      execFile(
+        ffprobePath,
+        [
+          '-v', 'quiet',
+          '-select_streams', 'v:0',
+          '-show_entries', 'stream=start_pts',
+          '-of', 'default=noprint_wrappers=1:nokey=1',
+          segPath,
+        ],
+        { timeout: 1500 },
+        (err, stdout) => {
+          if (err) return resolve(0);
+          const pts = parseInt(stdout.trim(), 10);
+          resolve(Number.isFinite(pts) && pts >= 0 ? pts : 0);
+        }
+      );
+    });
+  }
+
+  /**
+   * Extracts CEA-608/708 closed captions from a local RAM .ts segment into WebVTT
+   * without opening a second network/tuner connection.
+   */
+  private async extractSegmentWebVtt(
+    channel: Channel,
+    segPath: string,
+    durationSec: number,
+    segIndex: number,
+    settings: GatewaySettings
+  ): Promise<string> {
+    const startPts = await this.probeSegmentStartPts(segPath, settings.ffprobePath);
+    const header = `WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:${startPts}\n\n`;
+    const srcType = this.detectSourceType(channel);
+
+    if (srcType === 'testsrc') {
+      const endTs = this.formatVttTime(Math.max(0.5, durationSec - 0.05));
+      const clock = new Date().toISOString().slice(11, 19);
+      return `${header}00:00:00.000 --> ${endTs}\n[ADA Closed Captions Active] CH ${channel.number} ${channel.name}\nWebVTT + CEA-608/708 Test Cue #${segIndex + 1} (${clock} UTC)\n\n`;
+    }
+
+    // Escape special characters for FFmpeg lavfi movie='...' filter argument
+    const escaped = segPath.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/:/g, '\\:');
+    const rawVtt = await new Promise<string>((resolve) => {
+      execFile(
+        settings.ffmpegPath,
+        [
+          '-hide_banner',
+          '-loglevel', 'error',
+          '-f', 'lavfi',
+          '-i', `movie='${escaped}'[out0+subcc]`,
+          '-map', '0:s:0?',
+          '-c:s', 'webvtt',
+          '-f', 'webvtt',
+          'pipe:1',
+        ],
+        { timeout: 2500, maxBuffer: 512 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout) return resolve('');
+          resolve(stdout);
+        }
+      );
+    });
+
+    if (!rawVtt.trim()) {
+      return header;
+    }
+
+    // Strip leading WEBVTT line from FFmpeg output and prepend X-TIMESTAMP-MAP synced header
+    const body = rawVtt.replace(/^\uFEFF?WEBVTT[^\n]*\r?\n+/, '').trim();
+    return body ? `${header}${body}\n\n` : header;
+  }
+
+  /**
+   * Synchronizes rolling subs.m3u8 and sub_*.vtt files from variant_v0.m3u8.
+   */
+  private async syncLiveWebVtt(channel: Channel, worker: HlsWorker): Promise<void> {
+    if (worker.stopping || worker.webvttBusy || !channel.preserveCaptions || !channel.extractWebVttCaptions) {
+      return;
+    }
+    const videoPlaylistPath = path.join(worker.dir, 'variant_v0.m3u8');
+    if (!fs.existsSync(videoPlaylistPath)) return;
+
+    worker.webvttBusy = true;
+    try {
+      const playlistText = fs.readFileSync(videoPlaylistPath, 'utf-8');
+      const lines = playlistText.split(/\r?\n/);
+
+      let targetDuration = Math.max(2, this.store.getSettings().hlsSegmentDuration);
+      let mediaSequence = 0;
+      const entries: Array<{ duration: number; tsName: string; vttName: string; seq: number }> = [];
+
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i].trim();
+        if (line.startsWith('#EXT-X-TARGETDURATION:')) {
+          const val = parseInt(line.split(':')[1], 10);
+          if (Number.isFinite(val) && val > 0) targetDuration = val;
+        } else if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+          const val = parseInt(line.split(':')[1], 10);
+          if (Number.isFinite(val) && val >= 0) mediaSequence = val;
+        } else if (line.startsWith('#EXTINF:')) {
+          const dur = parseFloat(line.slice(8).split(',')[0]) || targetDuration;
+          const nextLine = (lines[i + 1] || '').trim();
+          if (nextLine && nextLine.endsWith('.ts')) {
+            const vttName = nextLine.replace(/^seg_/, 'sub_').replace(/\.ts$/, '.vtt');
+            entries.push({ duration: dur, tsName: nextLine, vttName, seq: mediaSequence + entries.length });
+          }
+        }
+      }
+
+      if (entries.length === 0) return;
+
+      const settings = this.store.getSettings();
+      const activeVttNames = new Set<string>();
+
+      for (const entry of entries) {
+        if (worker.stopping) return;
+        activeVttNames.add(entry.vttName);
+        const vttPath = path.join(worker.dir, entry.vttName);
+        if (!worker.processedVttSegments.has(entry.vttName) || !fs.existsSync(vttPath)) {
+          const tsPath = path.join(worker.dir, entry.tsName);
+          if (!fs.existsSync(tsPath)) continue;
+          const vttContent = await this.extractSegmentWebVtt(channel, tsPath, entry.duration, entry.seq, settings);
+          if (worker.stopping) return;
+          const tmpPath = `${vttPath}.tmp`;
+          fs.writeFileSync(tmpPath, vttContent, 'utf-8');
+          fs.renameSync(tmpPath, vttPath);
+          worker.processedVttSegments.add(entry.vttName);
+        }
+      }
+
+      // Build rolling RFC 8216 WebVTT media playlist aligned to variant_v0.m3u8
+      const subLines: string[] = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        `#EXT-X-TARGETDURATION:${targetDuration}`,
+        `#EXT-X-MEDIA-SEQUENCE:${mediaSequence}`,
+      ];
+      for (const entry of entries) {
+        subLines.push(`#EXTINF:${entry.duration.toFixed(6)},`);
+        subLines.push(entry.vttName);
+      }
+
+      const subsPlaylistPath = path.join(worker.dir, 'subs.m3u8');
+      const subsTmp = `${subsPlaylistPath}.tmp`;
+      fs.writeFileSync(subsTmp, subLines.join('\n') + '\n', 'utf-8');
+      fs.renameSync(subsTmp, subsPlaylistPath);
+      worker.webvttCaptionsActive = true;
+
+      // Clean up expired .vtt files outside rolling window (keep last 2 extra for in-flight players)
+      for (const oldName of Array.from(worker.processedVttSegments)) {
+        if (!activeVttNames.has(oldName)) {
+          const oldPath = path.join(worker.dir, oldName);
+          try {
+            if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+          } catch {
+            // ignore
+          }
+          worker.processedVttSegments.delete(oldName);
+        }
+      }
+    } catch {
+      // Never let optional WebVTT sidecar errors interrupt video/audio playback
+    } finally {
+      worker.webvttBusy = false;
+    }
+  }
+
+  /**
+   * Generates an RFC 8216 Master Playlist with ADA Closed Captions (CEA-608/708 + live WebVTT)
    * and selectable Audio Description (CHARACTERISTICS="public.accessibility.describes-video") tracks.
    */
   buildMasterPlaylist(channel: Channel, worker: HlsWorker): string {
     const ccLang = toHlsLang(channel.captionLanguage || 'en');
     const ccLine = channel.preserveCaptions
       ? `#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",LANGUAGE="${escapeHlsQuoted(ccLang)}",NAME="Closed Captions (CC1)",INSTREAM-ID="CC1",DEFAULT=NO,AUTOSELECT=YES`
+      : null;
+
+    const hasWebVtt =
+      channel.preserveCaptions &&
+      channel.extractWebVttCaptions &&
+      worker.webvttCaptionsActive &&
+      fs.existsSync(path.join(worker.dir, 'subs.m3u8'));
+
+    const webVttLine = hasWebVtt
+      ? `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Closed Captions (WebVTT)",LANGUAGE="${escapeHlsQuoted(ccLang)}",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,CHARACTERISTICS="public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound",URI="subs.m3u8"`
       : null;
 
     const rawMasterPath = path.join(worker.dir, 'master_raw.m3u8');
@@ -458,6 +656,7 @@ export class StreamManager {
 
       const out: string[] = ['#EXTM3U', '#EXT-X-VERSION:6'];
       if (ccLine) out.push(ccLine);
+      if (webVttLine) out.push(webVttLine);
 
       worker.audioTracks.forEach((tr, idx) => {
         const lang = toHlsLang(tr.language);
@@ -481,12 +680,15 @@ export class StreamManager {
       if (ccLine && !inf.includes('CLOSED-CAPTIONS=')) {
         inf += ',CLOSED-CAPTIONS="cc"';
       }
+      if (webVttLine && !inf.includes('SUBTITLES=')) {
+        inf += ',SUBTITLES="subs"';
+      }
       out.push(inf);
       out.push('variant_v0.m3u8');
       return out.join('\n') + '\n';
     }
 
-    // Single-variant master playlist with RFC 8216 Closed Captions signaling
+    // Single-variant master playlist with RFC 8216 Closed Captions + WebVTT signaling
     const bandwidth =
       worker.bitrateKbps && worker.bitrateKbps > 0
         ? Math.round(worker.bitrateKbps * 1000)
@@ -496,8 +698,9 @@ export class StreamManager {
 
     const out: string[] = ['#EXTM3U', '#EXT-X-VERSION:6'];
     if (ccLine) out.push(ccLine);
+    if (webVttLine) out.push(webVttLine);
     out.push(
-      `#EXT-X-STREAM-INF:BANDWIDTH=${bandwidth}${ccLine ? ',CLOSED-CAPTIONS="cc"' : ''}`
+      `#EXT-X-STREAM-INF:BANDWIDTH=${bandwidth}${ccLine ? ',CLOSED-CAPTIONS="cc"' : ''}${webVttLine ? ',SUBTITLES="subs"' : ''}`
     );
     out.push('variant_v0.m3u8');
     return out.join('\n') + '\n';
@@ -525,8 +728,15 @@ export class StreamManager {
       return true;
     };
 
-    if (isReady()) {
+    const finalizeReady = async (): Promise<string> => {
+      if (channel.preserveCaptions && channel.extractWebVttCaptions && !worker.webvttCaptionsActive) {
+        await this.syncLiveWebVtt(channel, worker);
+      }
       return this.buildMasterPlaylist(channel, worker);
+    };
+
+    if (isReady()) {
+      return finalizeReady();
     }
 
     const timeoutMs = this.store.getSettings().startupTimeoutSeconds * 1000;
@@ -537,7 +747,7 @@ export class StreamManager {
         throw new Error(worker.lastError || 'Stream failed to start');
       }
       if (isReady()) {
-        return this.buildMasterPlaylist(channel, worker);
+        return finalizeReady();
       }
       await new Promise((r) => setTimeout(r, 250));
     }
@@ -585,6 +795,10 @@ export class StreamManager {
         multiAudio: false,
         audioTracks: [],
         captionsSignaled: channel.preserveCaptions,
+        webvttCaptionsActive: false,
+        webvttTimer: null,
+        webvttBusy: false,
+        processedVttSegments: new Set(),
         startingPromise: null,
       };
       this.hlsWorkers.set(channel.id, worker);
@@ -595,6 +809,12 @@ export class StreamManager {
       worker.lastError = null;
       worker.startedAt = Date.now();
       worker.captionsSignaled = channel.preserveCaptions;
+      worker.webvttCaptionsActive = false;
+      worker.processedVttSegments.clear();
+      if (worker.webvttTimer) {
+        clearInterval(worker.webvttTimer);
+        worker.webvttTimer = null;
+      }
       if (worker.restartTimer) {
         clearTimeout(worker.restartTimer);
         worker.restartTimer = null;
@@ -603,6 +823,14 @@ export class StreamManager {
 
     const activeWorker = worker;
     const settings = this.store.getSettings();
+
+    if (channel.preserveCaptions && channel.extractWebVttCaptions) {
+      activeWorker.webvttTimer = setInterval(() => {
+        const chLatest = this.store.getChannel(channel.id) || channel;
+        void this.syncLiveWebVtt(chLatest, activeWorker);
+      }, 1000);
+      activeWorker.webvttTimer.unref();
+    }
 
     activeWorker.startingPromise = (async () => {
       try {
@@ -850,6 +1078,10 @@ export class StreamManager {
     const worker = this.hlsWorkers.get(channelId);
     if (!worker) return;
     worker.stopping = true;
+    if (worker.webvttTimer) {
+      clearInterval(worker.webvttTimer);
+      worker.webvttTimer = null;
+    }
     if (worker.restartTimer) {
       clearTimeout(worker.restartTimer);
       worker.restartTimer = null;
@@ -864,6 +1096,8 @@ export class StreamManager {
     }
     worker.state = 'standby';
     worker.recentViewers.clear();
+    worker.processedVttSegments.clear();
+    worker.webvttCaptionsActive = false;
     worker.bitrateKbps = null;
     worker.fps = null;
     fs.rmSync(worker.dir, { recursive: true, force: true });
@@ -939,6 +1173,7 @@ export class StreamManager {
       lastError: hls?.lastError ?? ts?.lastError ?? null,
       activeAudioTracks: hls?.audioTracks,
       captionsSignaled: hls?.captionsSignaled,
+      webvttCaptionsActive: hls?.webvttCaptionsActive ?? false,
     };
   }
 
